@@ -146,6 +146,7 @@ results.push({
   ),
 });
 
+if (sink === undefined) throw new Error("benchmark produced no result");
 const slowest = Math.min(...results.map((result) => result.speedup));
 const verdict =
   slowest >= 1

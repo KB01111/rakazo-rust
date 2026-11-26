@@ -126,6 +126,7 @@
 - Lone surrogates use a reversible escape instead of a finite private-use sentinel; the recording covers an input that exhausts the old sentinel capacity.
 - Empty-emphasis regexes no longer use multiline mode, and `maxSource` follows JavaScript number coercion for null, booleans, numeric strings, hex/binary/octal, whitespace, NaN and Infinity.
 - `port.rs` is the public surface over focused modules, each below 1,000 lines.
-- Fresh evidence: 657/657 recorded, 1,404/1,404 fresh (seed `259121063`), gate 15/15 with 21 native tests, focused tests 523/523, core typecheck passed, repository checks 159/159.
-- Caller benchmark (`bench/caller-benchmark.mjs`, projection and bridge included): 1.56x at 1 message, 0.89x at 6, 0.84x at 20, 0.73x at 100. The crate remains disabled.
+- Fresh evidence: 1,038/1,038 recorded, including 374 test-derived inputs, and 1,410/1,410 fresh (seed `208829818`), gate 15/15 with 22 native tests, focused tests 523/523, core typecheck passed, repository checks 159/159.
+- Caller benchmark (`bench/caller-benchmark.mjs`, projection and bridge included): 1.33x at 1 message, 1.03x at 6, 0.84x at 20, 0.65x at 100. The crate remains disabled.
+- Underscore flanking now uses decoded UTF-16 units, so the reversible escape framing stays invisible to Unicode classification.
 - Report: `report/REPORT.md`; caller results: `report/batch-benchmark.json`.

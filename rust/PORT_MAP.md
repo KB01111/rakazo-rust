@@ -6,8 +6,8 @@
 
 | Unit | Crate | In Rust | Kept in the original | Cases | Last diff | Original |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| `packages/contracts/src/text/` | `rust/units/contracts-text` | `linkLabel`, `droppedTableHtmlText`, `decodeHtmlEntities`, `trimEndChars`, `trimStartChars` | - | 1193 | 1193/1193 | unchanged |
-| `packages/core/src/messages/preview-message-bridge.ts` | `rust/units/core-message-preview` | `plainTextFromMarkdown`, `previewMessageText`, `normalizeBotMessages` | `compactReplyExcerpt`, `replyAttachment` | 657 | 657/657 | unchanged |
+| `packages/contracts/src/text/` | `rust/units/contracts-text` | `linkLabel`, `droppedTableHtmlText`, `decodeHtmlEntities`, `trimEndChars`, `trimStartChars` | - | 1323 | 1323/1323 | unchanged |
+| `packages/core/src/messages/preview-message-bridge.ts` | `rust/units/core-message-preview` | `plainTextFromMarkdown`, `previewMessageText`, `normalizeBotMessages` | `compactReplyExcerpt`, `replyAttachment` | 1038 | 1038/1038 | unchanged |
 
 ## Not ported yet
 

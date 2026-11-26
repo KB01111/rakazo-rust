@@ -120,6 +120,25 @@ mod tests {
     }
 
     #[test]
+    fn plain_markdown_classifies_underscore_flanking_after_decoding_escapes() {
+        for (units, expected) in [
+            (vec![0xd800, 95, 97, 95], json!({ "$utf16": [0xd800, 97] })),
+            (vec![0xdc00, 95, 97, 95], json!({ "$utf16": [0xdc00, 97] })),
+            (vec![0xdbff, 0xdfff, 95, 97, 95], json!("\u{10ffff}a")),
+            (
+                vec![120, 0xd800, 95, 97, 95],
+                json!({ "$utf16": [120, 0xd800, 97] }),
+            ),
+        ] {
+            assert_eq!(
+                plain_text_from_markdown(json!({ "$utf16": units }), crate::js::undefined())
+                    .unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn plain_markdown_preserves_a_numeric_entity_escape_character() {
         assert_eq!(
             plain_text_from_markdown(json!("&#x10ffff;"), crate::js::undefined()).unwrap(),

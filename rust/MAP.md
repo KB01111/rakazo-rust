@@ -39,9 +39,9 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 | Unit | State | Notes |
 | --- | --- | --- |
-| `packages/contracts/src/text/` | gate passed; performance-held (2026-11-27) | 1,193/1,193 recorded and 2,180/2,180 fresh cases match. Overall 0.22x across wasm; `httpUrl` stays TypeScript-only; not enabled. Revisit with callers. |
-| `previewMessageText` plain-preview aggregate | gate passed; performance-held (2026-11-27) | 657/657 recorded and 1,404/1,404 fresh cases match. `plainTextFromMarkdown` is 1.44x faster, but `previewMessageText` is 0.32x across wasm; not enabled. Next port must batch or include callers. |
-| `normalizeBotMessages` preview batch | gate passed; performance-held (2026-11-27) | 657/657 recorded and 1,404/1,404 fresh cases match through the compact bridge DTO. Caller-level speedup is 1.56x at 1 message, 0.89x at 6, 0.84x at 20 and 0.73x at 100; not enabled. |
+| `packages/contracts/src/text/` | gate passed; performance-held (2026-11-27) | 1,323/1,323 recorded and 2,184/2,184 fresh cases match. Overall 0.16x across wasm; `httpUrl` stays TypeScript-only; not enabled. Revisit with callers. |
+| `previewMessageText` plain-preview aggregate | gate passed; performance-held (2026-11-27) | 1,038/1,038 recorded and 1,410/1,410 fresh cases match. `plainTextFromMarkdown` is 1.79x faster, but `previewMessageText` is 0.23x across wasm; not enabled. Next port must batch or include callers. |
+| `normalizeBotMessages` preview batch | gate passed; performance-held (2026-11-27) | 1,038/1,038 recorded and 1,410/1,410 fresh cases match through the compact bridge DTO. Caller-level speedup is 1.33x at 1 message, 1.03x at 6, 0.84x at 20 and 0.65x at 100; not enabled. |
 | `packages/logging/src/bounded-event.ts` | open | Analyzer start-here. |
 | `packages/i18n/src/cron.ts` | open | Timezone and scheduling traps require recorded cases. |
 | `packages/i18n/src/meeting.ts` | open | Locale and formatting parity. |
@@ -113,10 +113,10 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 - Crate: `rust/units/contracts-text`.
 - Ported exports: `linkLabel`, `droppedTableHtmlText`, `decodeHtmlEntities`, `trimEndChars`, `trimStartChars`.
 - TypeScript-only: `httpUrl`; it is absent from crate metadata, bindings, port, tests and recordings.
-- Recorded parity: 1,193/1,193.
-- Fresh differential parity: 2,180/2,180, seed `917231926`.
+- Recorded parity: 1,323/1,323, including 65 calls captured from the focused TypeScript tests.
+- Fresh differential parity: 2,184/2,184, seed `912591266`.
 - Gate: passed all 15 checks, including fmt, clippy, tests, build, API, unsafe, lockfile, advisories, size, error paths, panics, and behavior.
-- Benchmark: overall 0.22x, so about 4.5x slower; `linkLabel` is 14.7x faster, the four small helpers are slower.
+- Benchmark: overall 0.16x; `linkLabel` is 10.15x faster, the four small helpers are slower.
 - Activation: none. The original TypeScript remains authoritative.
 - Repository checks: 159/159 passed.
 
@@ -124,10 +124,10 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 - Crate: `rust/units/core-message-preview`.
 - Bridge surface: `packages/core/src/messages/preview-message-bridge.ts`, with an explicit compact input DTO; the public preview API is unchanged.
-- Recorded parity: 657/657.
-- Fresh differential parity: 1,404/1,404, seed `259121063`.
-- Gate: passed all 15 checks; 21 native tests passed.
-- Benchmark: `plainTextFromMarkdown` 1.44x faster; `previewMessageText` 0.32x; `normalizeBotMessages` 0.20x; overall 0.45x. The aggregate remains performance-held and disabled.
+- Recorded parity: 1,038/1,038, including 374 test-derived inputs and the explicit UTF-16/parser regressions.
+- Fresh differential parity: 1,410/1,410, seed `208829818`.
+- Gate: passed all 15 checks; 22 native tests passed.
+- Benchmark: `plainTextFromMarkdown` 1.79x faster; `previewMessageText` 0.23x; `normalizeBotMessages` 0.19x; overall 0.42x. The aggregate remains performance-held and disabled.
 - Focused TypeScript tests: 523/523 passed; core typecheck passed.
 - Repository checks: 159/159 passed.
 - Activation: none. Do not enable this crate by itself.
@@ -135,9 +135,9 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 ## Preview-batch checkpoint
 
 - Crate: `rust/units/core-message-preview`, extended with `normalizeBotMessages` and the compact bridge DTO.
-- Recorded parity: 657/657; fresh differential parity: 1,404/1,404, seed `259121063`.
-- Gate: passed all 15 checks; 21 native tests passed.
-- Caller benchmark: `normalizeBotMessages` 1.56x at 1 message, 0.89x at 6, 0.84x at 20 and 0.73x at 100; `previewMessageText` 1.53x at one message. Projection, bridge and encoding are included. Results: `rust/units/core-message-preview/report/batch-benchmark.json`.
+- Recorded parity: 1,038/1,038; fresh differential parity: 1,410/1,410, seed `208829818`.
+- Gate: passed all 15 checks; 22 native tests passed.
+- Caller benchmark: `normalizeBotMessages` 1.33x at 1 message, 1.03x at 6, 0.84x at 20 and 0.65x at 100; `previewMessageText` 1.35x at one message. Projection, bridge and encoding are included. Results: `rust/units/core-message-preview/report/batch-benchmark.json`.
 - Focused TypeScript tests: 523/523 passed; core typecheck passed; repository checks 159/159 passed.
 - Activation: none. The TypeScript batch contract remains available, but no production caller uses the Rust batch.
 

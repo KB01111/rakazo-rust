@@ -42,3 +42,7 @@
 {"fn":"plainTextFromMarkdown","args":["abcdef",{"maxSource":"nope"}]}
 {"fn":"plainTextFromMarkdown","args":[{"$utf16":[57600,59648,61696,55296,97]},{"maxSource":{"$num":"Infinity"}}]}
 {"fn":"normalizeBotMessages","args":[[{"role":"bot","blocks":[{"kind":"text","text":"before\n** **\nafter"}]},{"role":"bot","blocks":[{"kind":"text","text":"**Hello**"}]}],{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
+{"fn":"plainTextFromMarkdown","args":[{"$utf16":[55296,95,97,95]}]}
+{"fn":"plainTextFromMarkdown","args":[{"$utf16":[56320,95,97,95]}]}
+{"fn":"plainTextFromMarkdown","args":["􏿿_a_"]}
+{"fn":"plainTextFromMarkdown","args":[{"$utf16":[120,55296,95,97,95]}]}

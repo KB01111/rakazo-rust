@@ -243,6 +243,7 @@ Point to the next coherent unit or the whole-app recording/front-door harness. D
 ## Checkpoint review fixes (2026-11-27)
 
 - The crate is bridged through the compact `preview-message-bridge.ts` DTO; the public preview API is unchanged.
-- Fresh evidence after re-recording: 657/657 recorded, 1,404/1,404 fresh (seed `259121063`), gate 15/15, focused tests 523/523, core typecheck passed, repository checks 159/159.
-- Bench: `plainTextFromMarkdown` 1.44x, `previewMessageText` 0.32x, `normalizeBotMessages` 0.20x; overall 0.45x. Remain disabled.
+- Fresh evidence after re-recording: 1,038/1,038 recorded, including 374 test-derived inputs, and 1,410/1,410 fresh (seed `208829818`), gate 15/15 with 22 native tests, focused tests 523/523, core typecheck passed, repository checks 159/159.
+- Bench: `plainTextFromMarkdown` 1.79x, `previewMessageText` 0.23x, `normalizeBotMessages` 0.19x; overall 0.42x. Remain disabled.
+- Underscore flanking now decodes escape framing before Unicode classification; recorded cases cover lone surrogates and U+10FFFF before `_a_`.
 - `port.rs` is split into focused modules under 1,000 lines each; parser and UTF-16 regressions are recorded.

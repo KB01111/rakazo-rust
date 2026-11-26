@@ -221,38 +221,58 @@ pub(crate) fn push_escaped_unit(out: &mut String, unit: u16) {
 }
 
 pub(crate) fn decode_units(text: &str) -> Vec<u16> {
+    decode_units_with_offsets(text).0
+}
+
+/// Decodes to UTF-16 units and records the decoded unit offset at every consumed byte
+/// boundary. Markdown parsing still needs the encoded byte positions for slicing.
+pub(crate) fn decode_units_with_offsets(text: &str) -> (Vec<u16>, Vec<usize>) {
     let chars: Vec<char> = text.chars().collect();
+    let mut offsets = vec![0usize; text.len() + 1];
     let mut out = Vec::with_capacity(chars.len());
     let mut index = 0;
+    let mut byte = 0;
     while index < chars.len() {
         let ch = chars[index];
+        let mut consumed = 1;
+        let mut byte_width = ch.len_utf8();
         if ch == ESCAPE_MARK {
             if chars.get(index + 1) == Some(&'x') {
                 let mut buffer = [0u16; 2];
                 out.extend_from_slice(ESCAPE_MARK.encode_utf16(&mut buffer));
-                index += 2;
-                continue;
-            }
-            let digits = chars.get(index + 1..index + 5);
-            if let Some(digits) = digits.filter(|digits| {
-                digits.len() == 4 && digits.iter().all(|ch| ch.is_ascii_hexdigit())
-            }) {
-                let value: String = digits.iter().collect();
-                if let Ok(unit) = u16::from_str_radix(&value, 16) {
+                consumed = 2;
+                byte_width += 'x'.len_utf8();
+            } else {
+                let digits = chars.get(index + 1..index + 5);
+                let parsed = digits
+                    .filter(|digits| {
+                        digits.len() == 4 && digits.iter().all(|ch| ch.is_ascii_hexdigit())
+                    })
+                    .and_then(|digits| {
+                        let value: String = digits.iter().collect();
+                        u16::from_str_radix(&value, 16).ok()
+                    });
+                if let Some(unit) = parsed {
                     out.push(unit);
-                    index += 5;
-                    continue;
+                    consumed = 5;
+                    byte_width += chars[index + 1..index + 5]
+                        .iter()
+                        .map(|ch| ch.len_utf8())
+                        .sum::<usize>();
+                } else {
+                    let mut buffer = [0u16; 2];
+                    out.extend_from_slice(ESCAPE_MARK.encode_utf16(&mut buffer));
                 }
             }
-            let mut buffer = [0u16; 2];
-            out.extend_from_slice(ESCAPE_MARK.encode_utf16(&mut buffer));
         } else {
             let mut buffer = [0u16; 2];
             out.extend_from_slice(ch.encode_utf16(&mut buffer));
         }
-        index += 1;
+        index += consumed;
+        byte += byte_width;
+        offsets[byte] = out.len();
     }
-    out
+    (out, offsets)
 }
 
 pub(crate) fn is_js_whitespace(ch: char) -> bool {

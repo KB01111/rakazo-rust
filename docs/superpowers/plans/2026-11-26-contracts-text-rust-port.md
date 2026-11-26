@@ -10,7 +10,7 @@
 
 ## Execution Result
 
-The proof plan completed on 2026-11-26. After checkpoint review fixes on 2026-11-27, the crate ports five exports and matches 1,193 recorded cases and 2,180 fresh differential cases; `gate` passes all 15 checks. Bridge-inclusive benchmarks show the unit is 0.22x overall, so it remains unenabled. `httpUrl` stays TypeScript-only and is absent from metadata, bindings, port, tests and recordings. The implemented signatures use structured `serde_json::Value` values where JavaScript needs `undefined`, `null`, or lone-surrogate markers; the code examples below are the original design sketches, while `rust/units/contracts-text/src/port.rs` is authoritative.
+The proof plan completed on 2026-11-26. After checkpoint review fixes on 2026-11-27, the crate ports five exports and matches 1,323 recorded cases and 2,184 fresh differential cases; `gate` passes all 15 checks. Bridge-inclusive benchmarks show the unit is 0.16x overall, so it remains unenabled. `httpUrl` stays TypeScript-only and is absent from metadata, bindings, port, tests and recordings. The implemented signatures use structured `serde_json::Value` values where JavaScript needs `undefined`, `null`, or lone-surrogate markers; the code examples below are the original design sketches, while `rust/units/contracts-text/src/port.rs` is authoritative.
 
 ## Global Constraints
 
@@ -335,5 +335,5 @@ Report files changed, proof results, benchmark verdict, risks, and the next prop
 - The trim bridge now carries raw UTF-16 units, so lone surrogates are not rejected.
 - Quoted HTML attributes require separating whitespace before the next attribute, matching the TypeScript parser.
 - The recorded corpus includes both demonstrated regressions, and the previous build failed them before the fixes.
-- Fresh evidence: 1,193/1,193 recorded, 2,180/2,180 fresh (seed `917231926`), gate 15/15, repository checks 159/159, benchmark 0.22x overall.
+- Fresh evidence: 1,323/1,323 recorded, including 65 test-derived calls, and 2,184/2,184 fresh (seed `912591266`), gate 15/15, repository checks 159/159, benchmark 0.16x overall.
 - Report: `rust/units/contracts-text/report/REPORT.md`.

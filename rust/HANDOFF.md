@@ -16,29 +16,29 @@ Updated: 2026-11-26
 
 - Ported exports: `linkLabel`, `droppedTableHtmlText`, `decodeHtmlEntities`, `trimEndChars`, `trimStartChars`.
 - TypeScript-only: `httpUrl`; it is absent from crate metadata, bindings, port, tests and recordings.
-- Recorded cases: 1,193/1,193 match.
-- Fresh differential cases: 2,180/2,180 match, seed `917231926`.
+- Recorded cases: 1,323/1,323 match, including 65 calls captured from the focused TypeScript tests.
+- Fresh differential cases: 2,184/2,184 match, seed `912591266`.
 - `rust-anything gate`: passed all 15 checks.
 - Repository checks: 159/159 passed.
-- Benchmark: overall 0.22x, so about 4.5x slower across the wasm bridge. `linkLabel` is 14.7x faster; the four small string helpers are slower.
+- Benchmark: overall 0.16x across the wasm bridge. `linkLabel` is 10.15x faster; the four small string helpers are slower.
 - Activation: none. Do not enable this crate by itself.
 
 ## Second-unit evidence
 
 - Bridge module: `packages/core/src/messages/preview-message-bridge.ts`; the public preview API is unchanged and the DTO carries only fields used by preview or attachment classification.
-- Recorded cases: 657/657 match.
-- Fresh differential cases: 1,404/1,404 match, seed `259121063`.
-- `rust-anything gate`: passed all 15 checks; 21 native tests passed.
+- Recorded cases: 1,038/1,038 match, including 374 test-derived inputs and explicit UTF-16/parser regressions.
+- Fresh differential cases: 1,410/1,410 match, seed `208829818`.
+- `rust-anything gate`: passed all 15 checks; 22 native tests passed.
 - Focused TypeScript tests: 523/523 passed; core typecheck passed.
 - Repository checks: 159/159 passed.
-- Benchmark: `plainTextFromMarkdown` 1.44x faster; `previewMessageText` 0.32x; `normalizeBotMessages` 0.20x; overall 0.45x.
+- Benchmark: `plainTextFromMarkdown` 1.79x faster; `previewMessageText` 0.23x; `normalizeBotMessages` 0.19x; overall 0.42x.
 - Activation: none. The preview aggregate is too small to ship across wasm by itself.
 
 ## Preview-batch evidence
 
-- Recorded cases: 657/657 match; fresh differential cases: 1,404/1,404 match, seed `259121063`.
-- `rust-anything gate`: passed all 15 checks; 21 native tests passed.
-- Caller benchmark: `normalizeBotMessages` 1.56x at 1 message, 0.89x at 6, 0.84x at 20 and 0.73x at 100; `previewMessageText` 1.53x at one message. Projection, bridge and encoding are included.
+- Recorded cases: 1,038/1,038 match; fresh differential cases: 1,410/1,410 match, seed `208829818`.
+- `rust-anything gate`: passed all 15 checks; 22 native tests passed.
+- Caller benchmark: `normalizeBotMessages` 1.33x at 1 message, 1.03x at 6, 0.84x at 20 and 0.65x at 100; `previewMessageText` 1.35x at one message. Projection, bridge and encoding are included.
 - Focused TypeScript tests: 523/523 passed; core typecheck passed; repository checks 159/159 passed.
 - Activation: none. Larger batches remain slower, so do not integrate this batch into web or mobile rendering.
 
@@ -51,6 +51,7 @@ Updated: 2026-11-26
 - `port.rs` is the public port surface and delegates to focused modules, each below 1,000 lines.
 - rust-anything invokes Cargo from a scratch directory, so commands that build or gate must set `RUSTUP_TOOLCHAIN=1.100.0` or they miss the repository toolchain file. On Windows, pass the crate path as an absolute path.
 - Node-based diff/fuzz/bench/gate commands use the repository-local tsx loader: `--node-arg=--import=file://<repo-root>/node_modules/tsx/dist/loader.mjs`.
+- `record` accepts one `--inputs` file. Concatenate `test-inputs.jsonl` with the explicit regression inputs for a recording run, then restore `test-inputs.jsonl` because `record --from-tests` rewrites that cache from the current test run.
 - The generated shadows import the originals through package exports. `scripts/checks/rust-shadow-imports.test.mjs` rejects regenerated relative cross-package imports.
 
 ## Next unit

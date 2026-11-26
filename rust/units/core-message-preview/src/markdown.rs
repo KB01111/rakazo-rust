@@ -9,8 +9,9 @@ use std::sync::OnceLock;
 use crate::js::{is_undefined, string_units};
 use crate::port::entities::decode_html_entities;
 use crate::port::text::{
-    collapse_js_whitespace, decode_units, encode_units, is_js_whitespace, max_source,
-    normalize_newlines, number_at_most_length, trim_js_str, trim_start_units, truncate_units,
+    collapse_js_whitespace, decode_units, decode_units_with_offsets, encode_units,
+    is_js_whitespace, max_source, normalize_newlines, number_at_most_length, trim_js_str,
+    trim_start_units, truncate_units,
 };
 
 const PAYLOAD_MARK: char = '\u{e000}';
@@ -497,7 +498,7 @@ fn strip_underscore_emphasis(text: &str, patterns: &Patterns) -> Result<String, 
         end: usize,
         removed: usize,
     }
-    let units = crate::utf16::units(text);
+    let (units, offsets) = decode_units_with_offsets(text);
     let mut delimiters: Vec<Delimiter> = Vec::new();
     let mut openers: Vec<usize> = Vec::new();
     let mut previous_end = 0;
@@ -508,8 +509,8 @@ fn strip_underscore_emphasis(text: &str, patterns: &Patterns) -> Result<String, 
             openers.clear();
         }
         previous_end = end;
-        let start_utf16 = crate::utf16::utf16_offset(text, start);
-        let end_utf16 = crate::utf16::utf16_offset(text, end);
+        let start_utf16 = offsets[start];
+        let end_utf16 = offsets[end];
         let before = crate::utf16::slice(&units, start_utf16.saturating_sub(2), start_utf16);
         let after = crate::utf16::slice(&units, end_utf16, end_utf16 + 2);
         let can_close =

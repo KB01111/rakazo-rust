@@ -5,37 +5,37 @@
     {
       "operation": "normalizeBotMessages",
       "messages": 1,
-      "typescriptNsPerCall": 23546.805838957796,
-      "rustNsPerCall": 15090.31284579002,
-      "speedup": 1.5603921588363237
+      "typescriptNsPerCall": 22783.690205011397,
+      "rustNsPerCall": 17131.155778894463,
+      "speedup": 1.3299563963501424
     },
     {
       "operation": "normalizeBotMessages",
       "messages": 6,
-      "typescriptNsPerCall": 45521.35922330081,
-      "rustNsPerCall": 50963.519021738946,
-      "speedup": 0.8932145993270847
+      "typescriptNsPerCall": 50518.88888888886,
+      "rustNsPerCall": 49246.290216677706,
+      "speedup": 1.0258415134746572
     },
     {
       "operation": "normalizeBotMessages",
       "messages": 20,
-      "typescriptNsPerCall": 114963.8314176244,
-      "rustNsPerCall": 137514.75710357437,
-      "speedup": 0.8360108677720682
+      "typescriptNsPerCall": 116036.24420401827,
+      "rustNsPerCall": 138840.98057354317,
+      "speedup": 0.8357492415040574
     },
     {
       "operation": "normalizeBotMessages",
       "messages": 100,
-      "typescriptNsPerCall": 591237.6470588259,
-      "rustNsPerCall": 805632.0855614911,
-      "speedup": 0.7338804618819998
+      "typescriptNsPerCall": 585677.8210116756,
+      "rustNsPerCall": 899648.5029940156,
+      "speedup": 0.6510073868433609
     },
     {
       "operation": "previewMessageText",
       "messages": 1,
-      "typescriptNsPerCall": 22988.950191570802,
-      "rustNsPerCall": 14999.15008499145,
-      "speedup": 1.5326835228200135
+      "typescriptNsPerCall": 23815.8511480602,
+      "rustNsPerCall": 17611.23503169756,
+      "speedup": 1.352310108018845
     }
   ],
   "verdict": "Keep the crates disabled. Projection and bridge overhead still make the Rust call slower than TypeScript."
