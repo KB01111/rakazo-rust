@@ -1,7 +1,5 @@
 {
-  "unit": "packages/core/src/messages/preview-message-text.ts",
+  "unit": "packages/core/src/messages/preview-message-bridge.ts",
   "files": 1,
-  "fingerprint": "910e0c8f326b63d0",
-  "cases": 1029,
-  "cases_hash": "64a576b3aa5a2eef"
+  "fingerprint": "4a00501c5b7276e7"
 }

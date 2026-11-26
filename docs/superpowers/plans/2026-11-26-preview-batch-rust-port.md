@@ -119,3 +119,13 @@
 - Gate: passed all 15 checks; 17 native Rust tests passed; clippy and fmt clean.
 - Performance: the standard report measured `normalizeBotMessages` at 0.41x. The caller-level benchmark measured 0.37x at 6 messages, 0.41x at 20, and 0.41x at 100. JSON/bridge overhead dominates, so the batch remains disabled and no renderer integration was made.
 - Repository checks: 158/158 passed; unrelated pnpm lockfile churn was restored.
+
+## Checkpoint review fixes (2026-11-27)
+
+- The bridge unit now points at `packages/core/src/messages/preview-message-bridge.ts`, whose explicit compact DTO carries only fields used by preview or attachment classification. Public `previewMessageText` and `normalizeBotMessages` behavior is unchanged.
+- Lone surrogates use a reversible escape instead of a finite private-use sentinel; the recording covers an input that exhausts the old sentinel capacity.
+- Empty-emphasis regexes no longer use multiline mode, and `maxSource` follows JavaScript number coercion for null, booleans, numeric strings, hex/binary/octal, whitespace, NaN and Infinity.
+- `port.rs` is the public surface over focused modules, each below 1,000 lines.
+- Fresh evidence: 657/657 recorded, 1,404/1,404 fresh (seed `259121063`), gate 15/15 with 21 native tests, focused tests 523/523, core typecheck passed, repository checks 159/159.
+- Caller benchmark (`bench/caller-benchmark.mjs`, projection and bridge included): 1.56x at 1 message, 0.89x at 6, 0.84x at 20, 0.73x at 100. The crate remains disabled.
+- Report: `report/REPORT.md`; caller results: `report/batch-benchmark.json`.

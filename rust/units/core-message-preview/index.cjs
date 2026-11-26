@@ -221,8 +221,67 @@ module.exports.previewMessageText = function previewMessageText (a0, a1) {
   }
 }
 }
+
+// `normalizeBotMessages`: binary wire; the JSON version handles inputs of other shapes.
+{
+const json = module.exports.normalizeBotMessages
+const call = native.normalizeBotMessagesWire
+const encode = (a0, a1) => {
+at = 0
+if (!wDyn(a0)) return false
+if (!wDyn(a1)) return false
+return true
+}
+const decode = () => {
+let t
+if (rU8() === 0) t = null
+else {
+const n0 = rU32()
+const a0 = new Array(n0)
+for (let i0 = 0; i0 < n0; i0++) {
+let v0
+{
+const o1 = {}
+const n1 = rU8()
+for (let j1 = 0; j1 < n1; j1++) {
+switch (rU8()) {
+case 0: {
+let v1
+v1 = rStr()
+o1["text"] = v1
+break
+}
+case 1: {
+let v1
+v1 = rDyn()
+o1["attachment"] = v1
+break
+}
+default: {
+const k1 = rStr()
+o1[k1] = rDyn()
+}
+}
+}
+v0 = o1
+}
+a0[i0] = v0
+}
+t = a0
+}
+return t
+}
+module.exports.normalizeBotMessages = function normalizeBotMessages (a0, a1) {
+  try {
+    if (arguments.length <= 2 && encode(a0, a1) && wireCall(call)) return decode()
+    return json(...arguments)
+  } catch (e) {
+    throw jsError(e)
+  }
+}
+}
 const guards = {
-  normalizeBotMessages: [false, []],
+
 }
 const JS_ERRORS = /^(TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError): ([\s\S]*)$/
 const jsError = e => {

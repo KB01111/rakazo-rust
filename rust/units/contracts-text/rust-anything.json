@@ -1,29 +1,11 @@
 {
   "schema": "rust-anything/bridge@1",
-  "root": "../..",
+  "root": "../../..",
   "unit": "packages/contracts/src/text/",
   "language": "ts",
   "kind": "wasm",
   "crate_name": "contracts-text-rs",
   "exports": [
-    {
-      "name": "httpUrl",
-      "file": "packages/contracts/src/text/link-label.ts",
-      "line": 10,
-      "params": [
-        {
-          "name": "href",
-          "ts_type": "string",
-          "optional": false,
-          "rest": false
-        }
-      ],
-      "returns": "URL | undefined",
-      "is_async": false,
-      "is_generator": false,
-      "type_params": [],
-      "uses_instanceof": false
-    },
     {
       "name": "linkLabel",
       "file": "packages/contracts/src/text/link-label.ts",

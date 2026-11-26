@@ -1,15 +1,15 @@
 {
   "schema": "rust-anything/bridge@1",
-  "root": "../..",
-  "unit": "packages/core/src/messages/preview-message-text.ts",
+  "root": "../../..",
+  "unit": "packages/core/src/messages/preview-message-bridge.ts",
   "language": "ts",
   "kind": "wasm",
   "crate_name": "core-message-preview-rs",
   "exports": [
     {
       "name": "plainTextFromMarkdown",
-      "file": "packages/core/src/messages/preview-message-text.ts",
-      "line": 6,
+      "file": "packages/core/src/messages/preview-message-bridge.ts",
+      "line": 34,
       "params": [
         {
           "name": "markdown",
@@ -32,18 +32,18 @@
     },
     {
       "name": "previewMessageText",
-      "file": "packages/core/src/messages/preview-message-text.ts",
-      "line": 45,
+      "file": "packages/core/src/messages/preview-message-bridge.ts",
+      "line": 39,
       "params": [
         {
           "name": "message",
-          "ts_type": "{ role: string; blocks: z.infer<typeof z.infer<typeof z.infer<typeof z.infer<typeof MessageBlock>>>>[] }",
+          "ts_type": "PreviewMessageInput",
           "optional": false,
           "rest": false
         },
         {
           "name": "labels",
-          "ts_type": "{ photo: string; attachment: string; message: string }",
+          "ts_type": "PreviewLabels",
           "optional": false,
           "rest": false
         }
@@ -56,23 +56,23 @@
     },
     {
       "name": "normalizeBotMessages",
-      "file": "packages/core/src/messages/preview-message-text.ts",
-      "line": 81,
+      "file": "packages/core/src/messages/preview-message-bridge.ts",
+      "line": 46,
       "params": [
         {
           "name": "messages",
-          "ts_type": "readonly { role: string; blocks: z.infer<typeof z.infer<typeof z.infer<typeof z.infer<typeof MessageBlock>>>>[] }[]",
+          "ts_type": "readonly PreviewMessageInput[]",
           "optional": false,
           "rest": false
         },
         {
           "name": "labels",
-          "ts_type": "{ photo: string; attachment: string; message: string }",
+          "ts_type": "PreviewLabels",
           "optional": false,
           "rest": false
         }
       ],
-      "returns": "{\n  text: string;\n  attachment?: z.infer<typeof ReplyPreviewSchema>[\"attachment\"];\n}[]",
+      "returns": "BotMessagePreviewInput[]",
       "is_async": false,
       "is_generator": false,
       "type_params": [],

@@ -239,3 +239,10 @@ Point to the next coherent unit or the whole-app recording/front-door harness. D
 - Focused TypeScript tests: 230/230 passed; `@rakazo/core` typecheck passed.
 - Repository checks: 158/158 passed.
 - Activation: none. The aggregate is correctness-proven but performance-held because one wasm/JSON crossing costs more than the preview work. The next unit must batch messages or include the caller loop.
+
+## Checkpoint review fixes (2026-11-27)
+
+- The crate is bridged through the compact `preview-message-bridge.ts` DTO; the public preview API is unchanged.
+- Fresh evidence after re-recording: 657/657 recorded, 1,404/1,404 fresh (seed `259121063`), gate 15/15, focused tests 523/523, core typecheck passed, repository checks 159/159.
+- Bench: `plainTextFromMarkdown` 1.44x, `previewMessageText` 0.32x, `normalizeBotMessages` 0.20x; overall 0.45x. Remain disabled.
+- `port.rs` is split into focused modules under 1,000 lines each; parser and UTF-16 regressions are recorded.

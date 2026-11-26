@@ -9,13 +9,6 @@
 
 use unicode_categories::UnicodeCategories;
 
-/// Port of `httpUrl` (`packages/contracts/src/text/link-label.ts:10`).
-pub fn http_url(href: String) -> Result<serde_json::Value, String> {
-    Ok(parse_http_url(&href)
-        .map(|_| serde_json::json!({}))
-        .unwrap_or_else(crate::js::undefined))
-}
-
 /// Port of `linkLabel` (`packages/contracts/src/text/link-label.ts:41`).
 pub fn link_label(text: String, href: String) -> Result<String, String> {
     let Some(url) = parse_http_url(&href) else {
@@ -190,9 +183,12 @@ pub fn decode_html_entities(value: String) -> Result<String, String> {
 }
 
 /// Port of `trimEndChars` (`packages/contracts/src/text/trim-chars.ts:5`).
-pub fn trim_end_chars(text: String, chars: String) -> Result<serde_json::Value, String> {
-    let text_units = crate::utf16::units(&text);
-    let char_units = crate::utf16::units(&chars);
+pub fn trim_end_chars(
+    text: serde_json::Value,
+    chars: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let text_units = string_units(&text)?;
+    let char_units = string_units(&chars)?;
     let mut end = text_units.len();
     while end > 0 && char_units.contains(&text_units[end - 1]) {
         end -= 1;
@@ -201,14 +197,22 @@ pub fn trim_end_chars(text: String, chars: String) -> Result<serde_json::Value, 
 }
 
 /// Port of `trimStartChars` (`packages/contracts/src/text/trim-chars.ts:12`).
-pub fn trim_start_chars(text: String, chars: String) -> Result<serde_json::Value, String> {
-    let text_units = crate::utf16::units(&text);
-    let char_units = crate::utf16::units(&chars);
+pub fn trim_start_chars(
+    text: serde_json::Value,
+    chars: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let text_units = string_units(&text)?;
+    let char_units = string_units(&chars)?;
     let mut start = 0;
     while start < text_units.len() && char_units.contains(&text_units[start]) {
         start += 1;
     }
     Ok(crate::js::utf16_string(&text_units[start..]))
+}
+
+fn string_units(value: &serde_json::Value) -> Result<Vec<u16>, String> {
+    crate::js::string_units(value)
+        .ok_or_else(|| "TypeError: trim input must be a string".to_string())
 }
 
 fn image_attributes(html: &str) -> Result<Vec<(String, String)>, String> {
@@ -254,12 +258,18 @@ fn parse_attributes(input: &str) -> Vec<(String, String)> {
     let mut attributes = Vec::new();
     let mut cursor = 0;
     while cursor < input.len() {
+        let whitespace_start = cursor;
         while cursor < input.len() {
             let ch = input[cursor..].chars().next().unwrap_or('\0');
             if !is_js_whitespace(ch) {
                 break;
             }
             cursor += ch.len_utf8();
+        }
+        if cursor == whitespace_start {
+            // The source regex only recognizes an attribute after whitespace.
+            cursor += input[cursor..].chars().next().unwrap_or('\0').len_utf8();
+            continue;
         }
         if cursor >= input.len() {
             break;
@@ -279,17 +289,18 @@ fn parse_attributes(input: &str) -> Vec<(String, String)> {
         }
         let name = &input[name_start..cursor];
 
-        while cursor < input.len() {
-            let ch = input[cursor..].chars().next().unwrap_or('\0');
+        let mut look = cursor;
+        while look < input.len() {
+            let ch = input[look..].chars().next().unwrap_or('\0');
             if !is_js_whitespace(ch) {
                 break;
             }
-            cursor += ch.len_utf8();
+            look += ch.len_utf8();
         }
 
         let mut value = String::new();
-        if input[cursor..].starts_with('=') {
-            cursor += 1;
+        if input[look..].starts_with('=') {
+            cursor = look + 1;
             while cursor < input.len() {
                 let ch = input[cursor..].chars().next().unwrap_or('\0');
                 if !is_js_whitespace(ch) {
@@ -382,23 +393,23 @@ mod tests {
     #[test]
     fn trims_only_the_requested_utf16_run() {
         assert_eq!(
-            trim_end_chars("a--b---".into(), "-".into()).unwrap(),
+            trim_end_chars(serde_json::json!("a--b---"), serde_json::json!("-")).unwrap(),
             serde_json::json!("a--b")
         );
         assert_eq!(
-            trim_end_chars("---".into(), "-".into()).unwrap(),
+            trim_end_chars(serde_json::json!("---"), serde_json::json!("-")).unwrap(),
             serde_json::json!("")
         );
         assert_eq!(
-            trim_end_chars("abc".into(), "".into()).unwrap(),
+            trim_end_chars(serde_json::json!("abc"), serde_json::json!("")).unwrap(),
             serde_json::json!("abc")
         );
         assert_eq!(
-            trim_start_chars("//a/b".into(), "/".into()).unwrap(),
+            trim_start_chars(serde_json::json!("//a/b"), serde_json::json!("/")).unwrap(),
             serde_json::json!("a/b")
         );
         assert_eq!(
-            trim_start_chars("---".into(), "-".into()).unwrap(),
+            trim_start_chars(serde_json::json!("---"), serde_json::json!("-")).unwrap(),
             serde_json::json!("")
         );
     }
@@ -406,12 +417,32 @@ mod tests {
     #[test]
     fn trim_membership_uses_utf16_code_units() {
         assert_eq!(
-            trim_end_chars("a😀".into(), "😀".into()).unwrap(),
+            trim_end_chars(serde_json::json!("a😀"), serde_json::json!("😀")).unwrap(),
             serde_json::json!("a")
         );
         assert_eq!(
-            trim_start_chars("😀a".into(), "😀".into()).unwrap(),
+            trim_start_chars(serde_json::json!("😀a"), serde_json::json!("😀")).unwrap(),
             serde_json::json!("a")
+        );
+    }
+
+    #[test]
+    fn trim_preserves_lone_surrogates_from_raw_units() {
+        assert_eq!(
+            trim_end_chars(
+                serde_json::json!({"$utf16":[65,55296]}),
+                serde_json::json!({"$utf16":[55296]}),
+            )
+            .unwrap(),
+            serde_json::json!("A")
+        );
+        assert_eq!(
+            trim_start_chars(
+                serde_json::json!({"$utf16":[55296,65]}),
+                serde_json::json!({"$utf16":[55296]}),
+            )
+            .unwrap(),
+            serde_json::json!("A")
         );
     }
 
@@ -428,22 +459,6 @@ mod tests {
         assert_eq!(
             decode_html_entities("&#0;&#xD800;&#x110000;".into()).unwrap(),
             "\u{fffd}\u{fffd}\u{fffd}"
-        );
-    }
-
-    #[test]
-    fn normalizes_http_urls_and_rejects_other_schemes() {
-        assert_eq!(
-            http_url("https://user:pass@example.com:443/a b?x=1#f".into()).unwrap(),
-            serde_json::json!({})
-        );
-        assert_eq!(
-            http_url("mailto:me@example.com".into()).unwrap(),
-            serde_json::json!({"$undefined": true})
-        );
-        assert_eq!(
-            http_url("not a url".into()).unwrap(),
-            serde_json::json!({"$undefined": true})
         );
     }
 
@@ -492,6 +507,10 @@ mod tests {
         );
         assert_eq!(
             dropped_table_html_text("<img data-alt=\"no\">".into()).unwrap(),
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            dropped_table_html_text("<img foo=\"x\"alt=\"no\">".into()).unwrap(),
             serde_json::Value::Null
         );
         assert_eq!(

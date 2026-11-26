@@ -11,17 +11,6 @@ pub mod wire;
 use serde_json::Value;
 pub mod utf16;
 
-/// `httpUrl`.
-fn http_url_inner(href: String) -> Result<String, String> {
-    let out = port::http_url(href)?;
-    crate::js::to_json(&out)
-}
-
-#[wasm_bindgen(js_name = "httpUrl")]
-pub fn http_url(href: String) -> Result<String, JsError> {
-    http_url_inner(href).map_err(|e| JsError::new(&e))
-}
-
 /// `linkLabel`.
 fn link_label_inner(text: String, href: String) -> Result<String, String> {
     let out = port::link_label(text, href)?;
@@ -57,6 +46,8 @@ pub fn decode_html_entities(value: String) -> Result<String, JsError> {
 
 /// `trimEndChars`.
 fn trim_end_chars_inner(text: String, chars: String) -> Result<String, String> {
+    let text = crate::js::from_json(&text)?;
+    let chars = crate::js::from_json(&chars)?;
     let out = port::trim_end_chars(text, chars)?;
     crate::js::to_json(&out)
 }
@@ -68,6 +59,8 @@ pub fn trim_end_chars(text: String, chars: String) -> Result<String, JsError> {
 
 /// `trimStartChars`.
 fn trim_start_chars_inner(text: String, chars: String) -> Result<String, String> {
+    let text = crate::js::from_json(&text)?;
+    let chars = crate::js::from_json(&chars)?;
     let out = port::trim_start_chars(text, chars)?;
     crate::js::to_json(&out)
 }
@@ -128,19 +121,6 @@ fn wire_io(
     Ok(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
-static S_HTTP_URL_OUT: wire::Schema = wire::Schema::Dyn;
-
-/// `httpUrl` over the binary wire.
-#[wasm_bindgen(js_name = "httpUrlWire")]
-pub fn http_url_wire(len: u32) -> Result<u32, JsError> {
-    wire_io(len, |r, w| {
-        let href: String = r.string16()?;
-        let out = &port::http_url(href)?;
-        wire::write_value(w, out, &S_HTTP_URL_OUT)?;
-        Ok(())
-    })
-}
-
 static S_DROPPED_TABLE_HTML_TEXT_OUT: wire::Schema = wire::Schema::OptJs(&wire::Schema::Str16);
 
 /// `droppedTableHtmlText` over the binary wire.
@@ -154,28 +134,32 @@ pub fn dropped_table_html_text_wire(len: u32) -> Result<u32, JsError> {
     })
 }
 
+static S_TRIM_END_CHARS_0: wire::Schema = wire::Schema::Dyn;
+static S_TRIM_END_CHARS_1: wire::Schema = wire::Schema::Dyn;
 static S_TRIM_END_CHARS_OUT: wire::Schema = wire::Schema::Str16;
 
 /// `trimEndChars` over the binary wire.
 #[wasm_bindgen(js_name = "trimEndCharsWire")]
 pub fn trim_end_chars_wire(len: u32) -> Result<u32, JsError> {
     wire_io(len, |r, w| {
-        let text: String = r.string16()?;
-        let chars: String = r.string16()?;
+        let text: serde_json::Value = wire::read_value(r, &S_TRIM_END_CHARS_0)?;
+        let chars: serde_json::Value = wire::read_value(r, &S_TRIM_END_CHARS_1)?;
         let out = &port::trim_end_chars(text, chars)?;
         wire::write_value(w, out, &S_TRIM_END_CHARS_OUT)?;
         Ok(())
     })
 }
 
+static S_TRIM_START_CHARS_0: wire::Schema = wire::Schema::Dyn;
+static S_TRIM_START_CHARS_1: wire::Schema = wire::Schema::Dyn;
 static S_TRIM_START_CHARS_OUT: wire::Schema = wire::Schema::Str16;
 
 /// `trimStartChars` over the binary wire.
 #[wasm_bindgen(js_name = "trimStartCharsWire")]
 pub fn trim_start_chars_wire(len: u32) -> Result<u32, JsError> {
     wire_io(len, |r, w| {
-        let text: String = r.string16()?;
-        let chars: String = r.string16()?;
+        let text: serde_json::Value = wire::read_value(r, &S_TRIM_START_CHARS_0)?;
+        let chars: serde_json::Value = wire::read_value(r, &S_TRIM_START_CHARS_1)?;
         let out = &port::trim_start_chars(text, chars)?;
         wire::write_value(w, out, &S_TRIM_START_CHARS_OUT)?;
         Ok(())

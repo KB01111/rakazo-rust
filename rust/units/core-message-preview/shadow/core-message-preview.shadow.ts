@@ -2,7 +2,8 @@
 // RUST_ANYTHING_MODE=old: original only. shadow (default): original result, Rust compared.
 // new: Rust only. Report mismatches with `onMismatch`; counts are in `shadowStats`.
 import { createRequire } from 'node:module'
-import * as legacy0 from '../../../../packages/core/src/messages/preview-message-text.ts'
+import * as legacy1 from '@rakazo/core'
+import * as legacy0 from '@rakazo/core/message-preview-bridge'
 
 type Mode = 'old' | 'shadow' | 'new'
 export interface Mismatch { fn: string, args: unknown[], expected: unknown, actual: unknown }
@@ -135,7 +136,7 @@ export const previewMessageText: typeof legacy0.previewMessageText = ((...args: 
 export const normalizeBotMessages: typeof legacy0.normalizeBotMessages = ((...args: unknown[]) => call('normalizeBotMessages', legacy0.normalizeBotMessages, args)) as any
 
 /** Stays in TS (kept on request). */
-export const compactReplyExcerpt = legacy0.compactReplyExcerpt
+export const compactReplyExcerpt = legacy1.compactReplyExcerpt
 
 /** Stays in TS (kept on request). */
-export const replyAttachment = legacy0.replyAttachment
+export const replyAttachment = legacy1.replyAttachment

@@ -4,7 +4,6 @@ Rust port of `packages/contracts/src/text/`, bridged with wasm-bindgen. Generate
 
 ## Functions
 
-- `httpUrl` (`packages/contracts/src/text/link-label.ts:10`)
 - `linkLabel` (`packages/contracts/src/text/link-label.ts:41`)
 - `droppedTableHtmlText` (`packages/contracts/src/text/markdown-text.ts:8`)
 - `decodeHtmlEntities` (`packages/contracts/src/text/markdown-text.ts:24`)

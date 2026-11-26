@@ -10,43 +10,48 @@ Updated: 2026-11-26
 - Whole-app front door: not scaffolded; a reproducible local API/database recording harness is still required.
 - First unit: `rust/units/contracts-text` is correctness-proven but performance-held.
 - Second unit: `rust/units/core-message-preview` is correctness-proven but performance-held.
-- Preview batch: `normalizeBotMessages` is correctness-proven but performance-held; no renderer integration exists.
+- Preview batch: `normalizeBotMessages` is correctness-proven through a compact bridge DTO but performance-held at production batch sizes; no renderer integration exists.
 
 ## First-unit evidence
 
-- Recorded cases: 1,505/1,505 match.
-- Fresh differential cases: 974/974 match, seed `437734048`.
-- `rust-anything gate`: passed.
-- Repository checks: 158/158 passed.
-- Benchmark: 2.7x slower overall across the wasm bridge. `httpUrl` and `linkLabel` are faster; the four small string helpers are slower.
+- Ported exports: `linkLabel`, `droppedTableHtmlText`, `decodeHtmlEntities`, `trimEndChars`, `trimStartChars`.
+- TypeScript-only: `httpUrl`; it is absent from crate metadata, bindings, port, tests and recordings.
+- Recorded cases: 1,193/1,193 match.
+- Fresh differential cases: 2,180/2,180 match, seed `917231926`.
+- `rust-anything gate`: passed all 15 checks.
+- Repository checks: 159/159 passed.
+- Benchmark: overall 0.22x, so about 4.5x slower across the wasm bridge. `linkLabel` is 14.7x faster; the four small string helpers are slower.
 - Activation: none. Do not enable this crate by itself.
 
 ## Second-unit evidence
 
-- Recorded cases: 807/807 match.
-- Fresh differential cases: 900/900 match, seed `661295116`.
-- `rust-anything gate`: passed all 15 checks.
-- Focused TypeScript tests: 230/230 passed; core typecheck passed.
-- Repository checks: 158/158 passed.
-- Benchmark: `plainTextFromMarkdown` 2.06x faster; `previewMessageText` 0.37x; overall 0.87x.
+- Bridge module: `packages/core/src/messages/preview-message-bridge.ts`; the public preview API is unchanged and the DTO carries only fields used by preview or attachment classification.
+- Recorded cases: 657/657 match.
+- Fresh differential cases: 1,404/1,404 match, seed `259121063`.
+- `rust-anything gate`: passed all 15 checks; 21 native tests passed.
+- Focused TypeScript tests: 523/523 passed; core typecheck passed.
+- Repository checks: 159/159 passed.
+- Benchmark: `plainTextFromMarkdown` 1.44x faster; `previewMessageText` 0.32x; `normalizeBotMessages` 0.20x; overall 0.45x.
 - Activation: none. The preview aggregate is too small to ship across wasm by itself.
 
 ## Preview-batch evidence
 
-- Recorded cases: 1,029/1,029 match; fresh differential cases: 1,394/1,394 match, seed `846982861`.
-- `rust-anything gate`: passed all 15 checks; 17 native tests passed.
-- Benchmark: 0.37x at 6 messages, 0.41x at 20, and 0.41x at 100. The standard report measures the batch at 0.41x.
-- Focused TypeScript tests: 234/234 passed; core typecheck passed; repository checks 158/158 passed.
-- Activation: none. JSON/bridge overhead exceeds the saved Markdown work, so do not integrate this batch into web or mobile rendering.
+- Recorded cases: 657/657 match; fresh differential cases: 1,404/1,404 match, seed `259121063`.
+- `rust-anything gate`: passed all 15 checks; 21 native tests passed.
+- Caller benchmark: `normalizeBotMessages` 1.56x at 1 message, 0.89x at 6, 0.84x at 20 and 0.73x at 100; `previewMessageText` 1.53x at one message. Projection, bridge and encoding are included.
+- Focused TypeScript tests: 523/523 passed; core typecheck passed; repository checks 159/159 passed.
+- Activation: none. Larger batches remain slower, so do not integrate this batch into web or mobile rendering.
 
 ## Important implementation details
 
-- `httpUrl` returns an empty object for a valid URL because that is how the recording represents a `URL`; invalid input returns rust-anything's `$undefined` marker.
+- `httpUrl` is TypeScript-only. Only the five recorded contracts-text exports may be claimed as ported.
 - `droppedTableHtmlText` returns JSON `null`, not `undefined`.
-- Trim functions return structured UTF-16 markers when JavaScript would produce a lone surrogate.
-- rust-anything invokes Cargo from a scratch directory, so commands that build or gate must set `RUSTUP_TOOLCHAIN=1.100.0` or they miss the repository toolchain file.
+- Trim bridges preserve raw UTF-16 code units, including lone surrogates; the public TypeScript behavior is unchanged.
+- The preview bridge escapes lone surrogates reversibly with no finite sentinel capacity and never falls back to lossy conversion.
+- `port.rs` is the public port surface and delegates to focused modules, each below 1,000 lines.
+- rust-anything invokes Cargo from a scratch directory, so commands that build or gate must set `RUSTUP_TOOLCHAIN=1.100.0` or they miss the repository toolchain file. On Windows, pass the crate path as an absolute path.
 - Node-based diff/fuzz/bench/gate commands use the repository-local tsx loader: `--node-arg=--import=file://<repo-root>/node_modules/tsx/dist/loader.mjs`.
-- The generated shadow's `/* eslint-disable */` line was removed because the repository's Biome ratchet rejects it. Regeneration may add it back; remove it again before checks.
+- The generated shadows import the originals through package exports. `scripts/checks/rust-shadow-imports.test.mjs` rejects regenerated relative cross-package imports.
 
 ## Next unit
 

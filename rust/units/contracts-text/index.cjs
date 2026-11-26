@@ -47,10 +47,9 @@ const fromUnits = (units) => {
 
 module.exports = { ...native }
 const specs = {
-  httpUrl: [[0], 'json', false],
   droppedTableHtmlText: [[0], 'json', false],
-  trimEndChars: [[0, 0], 'json', false],
-  trimStartChars: [[0, 0], 'json', false],
+  trimEndChars: [[1, 1], 'json', false],
+  trimStartChars: [[1, 1], 'json', false],
 }
 const classes = {
 
@@ -173,32 +172,6 @@ const rDyn = () => {
   }
 }
 
-// `httpUrl`: binary wire; the JSON version handles inputs of other shapes.
-{
-const json = module.exports.httpUrl
-const call = native.httpUrlWire
-const encode = (a0) => {
-at = 0
-if (typeof a0 !== 'string') return false
-wStr(a0)
-return true
-}
-const decode = () => {
-let t
-t = rDyn()
-return t
-}
-module.exports.httpUrl = function httpUrl (a0) {
-  if (illFormed(a0)) throw new TypeError('argument 1 of httpUrl has a lone surrogate, which a Rust String cannot hold')
-  try {
-    if (arguments.length <= 1 && encode(a0) && wireCall(call)) return decode()
-    return json(...arguments)
-  } catch (e) {
-    throw jsError(e)
-  }
-}
-}
-
 // `droppedTableHtmlText`: binary wire; the JSON version handles inputs of other shapes.
 {
 const json = module.exports.droppedTableHtmlText
@@ -238,10 +211,8 @@ const json = module.exports.trimEndChars
 const call = native.trimEndCharsWire
 const encode = (a0, a1) => {
 at = 0
-if (typeof a0 !== 'string') return false
-wStr(a0)
-if (typeof a1 !== 'string') return false
-wStr(a1)
+if (!wDyn(a0)) return false
+if (!wDyn(a1)) return false
 return true
 }
 const decode = () => {
@@ -250,8 +221,6 @@ t = rStr()
 return t
 }
 module.exports.trimEndChars = function trimEndChars (a0, a1) {
-  if (illFormed(a0)) throw new TypeError('argument 1 of trimEndChars has a lone surrogate, which a Rust String cannot hold')
-  if (illFormed(a1)) throw new TypeError('argument 2 of trimEndChars has a lone surrogate, which a Rust String cannot hold')
   try {
     if (arguments.length <= 2 && encode(a0, a1) && wireCall(call)) return decode()
     return json(...arguments)
@@ -267,10 +236,8 @@ const json = module.exports.trimStartChars
 const call = native.trimStartCharsWire
 const encode = (a0, a1) => {
 at = 0
-if (typeof a0 !== 'string') return false
-wStr(a0)
-if (typeof a1 !== 'string') return false
-wStr(a1)
+if (!wDyn(a0)) return false
+if (!wDyn(a1)) return false
 return true
 }
 const decode = () => {
@@ -279,8 +246,6 @@ t = rStr()
 return t
 }
 module.exports.trimStartChars = function trimStartChars (a0, a1) {
-  if (illFormed(a0)) throw new TypeError('argument 1 of trimStartChars has a lone surrogate, which a Rust String cannot hold')
-  if (illFormed(a1)) throw new TypeError('argument 2 of trimStartChars has a lone surrogate, which a Rust String cannot hold')
   try {
     if (arguments.length <= 2 && encode(a0, a1) && wireCall(call)) return decode()
     return json(...arguments)

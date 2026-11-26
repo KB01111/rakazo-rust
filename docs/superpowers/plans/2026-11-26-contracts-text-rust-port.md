@@ -4,13 +4,13 @@
 
 **Goal:** Port `packages/contracts/src/text/` to Rust with recorded behavioral parity, UTF-16 correctness, benchmarks, shadow support, and a passing rust-anything gate.
 
-**Architecture:** A single wasm-bindgen unit crate at `rust/units/contracts-text` ports six exports. The original TypeScript remains unchanged and authoritative until the crate passes `diff`, `bench`, `shadow`, and `gate`.
+**Architecture:** A single wasm-bindgen unit crate at `rust/units/contracts-text` ports five exports. The original TypeScript remains unchanged and authoritative until the crate passes `diff`, `bench`, `shadow`, and `gate`.
 
 **Tech Stack:** Rust 1.100.0, edition 2024, wasm-bindgen, serde_json, `url`, `unicode_categories`, Vitest, rust-anything.
 
 ## Execution Result
 
-The proof plan completed on 2026-11-26. The crate matches 1,505 recorded cases and 974 fresh differential cases, and `gate` passes. Bridge-inclusive benchmarks show the unit is 2.7x slower overall, so it remains unenabled. The implemented signatures use structured `serde_json::Value` results where JavaScript needs `undefined`, `null`, or lone-surrogate markers; the code examples below are the original design sketches, while `rust/units/contracts-text/src/port.rs` is authoritative.
+The proof plan completed on 2026-11-26. After checkpoint review fixes on 2026-11-27, the crate ports five exports and matches 1,193 recorded cases and 2,180 fresh differential cases; `gate` passes all 15 checks. Bridge-inclusive benchmarks show the unit is 0.22x overall, so it remains unenabled. `httpUrl` stays TypeScript-only and is absent from metadata, bindings, port, tests and recordings. The implemented signatures use structured `serde_json::Value` values where JavaScript needs `undefined`, `null`, or lone-surrogate markers; the code examples below are the original design sketches, while `rust/units/contracts-text/src/port.rs` is authoritative.
 
 ## Global Constraints
 
@@ -33,7 +33,7 @@ The proof plan completed on 2026-11-26. The crate matches 1,505 recorded cases a
 
 **Interfaces:**
 
-- Consumes: the six original exports from `packages/contracts/src/text/`.
+- Consumes: the five ported exports from `packages/contracts/src/text/`.
 - Produces: recorded cases used by every later diff and gate.
 
 - [x] **Step 1: Install locked workspace dependencies**
@@ -198,7 +198,7 @@ Expected: all trim and markdown tests pass.
 **Interfaces:**
 
 - Consumes: `url::Url`, `unicode_categories::UnicodeCategories`.
-- Produces: `http_url` and `link_label`.
+- Produces: `link_label`; `httpUrl` remains TypeScript-only.
 
 - [x] **Step 1: Add pinned dependencies**
 
@@ -328,3 +328,12 @@ Expected: no new repository convention failure. Do not run the desktop Playwrigh
 - [x] **Step 4: Report and stop for the next checkpoint**
 
 Report files changed, proof results, benchmark verdict, risks, and the next proposed unit. Wait for user go-ahead before enabling the unit in production source or starting the next unit.
+
+## Checkpoint review fixes (2026-11-27)
+
+- `httpUrl` left the crate metadata, generated bindings, port, tests and recordings; five exports remain.
+- The trim bridge now carries raw UTF-16 units, so lone surrogates are not rejected.
+- Quoted HTML attributes require separating whitespace before the next attribute, matching the TypeScript parser.
+- The recorded corpus includes both demonstrated regressions, and the previous build failed them before the fixes.
+- Fresh evidence: 1,193/1,193 recorded, 2,180/2,180 fresh (seed `917231926`), gate 15/15, repository checks 159/159, benchmark 0.22x overall.
+- Report: `rust/units/contracts-text/report/REPORT.md`.

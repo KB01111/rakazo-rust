@@ -1,4 +1,4 @@
-//! JS bindings for `packages/core/src/messages/preview-message-text.ts`: generated from the signatures in `port.rs` by rust-anything.
+//! JS bindings for `packages/core/src/messages/preview-message-bridge.ts`: generated from the signatures in `port.rs` by rust-anything.
 //! Regenerate with `rust-anything refresh` after changing them.
 
 use wasm_bindgen::prelude::*;
@@ -38,16 +38,16 @@ pub fn preview_message_text(message: String, labels: String) -> Result<String, J
 }
 
 /// `normalizeBotMessages`.
-fn normalize_bot_messages_inner(_messages: String, _labels: String) -> Result<String, String> {
-    let _messages = crate::js::from_json(&_messages)?;
-    let _labels = crate::js::from_json(&_labels)?;
-    let out = port::normalize_bot_messages(_messages, _labels)?;
+fn normalize_bot_messages_inner(messages: String, labels: String) -> Result<String, String> {
+    let messages = crate::js::from_json(&messages)?;
+    let labels = crate::js::from_json(&labels)?;
+    let out = port::normalize_bot_messages(messages, labels)?;
     crate::js::to_json(&out)
 }
 
 #[wasm_bindgen(js_name = "normalizeBotMessages")]
-pub fn normalize_bot_messages(_messages: String, _labels: String) -> Result<String, JsError> {
-    normalize_bot_messages_inner(_messages, _labels).map_err(|e| JsError::new(&e))
+pub fn normalize_bot_messages(messages: String, labels: String) -> Result<String, JsError> {
+    normalize_bot_messages_inner(messages, labels).map_err(|e| JsError::new(&e))
 }
 
 // ---- the binary wire ------------------------------------------------------------------------
@@ -129,6 +129,25 @@ pub fn preview_message_text_wire(len: u32) -> Result<u32, JsError> {
         let labels: Value = wire::read_value(r, &S_PREVIEW_MESSAGE_TEXT_1)?;
         let out = &port::preview_message_text(message, labels)?;
         wire::write_value(w, out, &S_PREVIEW_MESSAGE_TEXT_OUT)?;
+        Ok(())
+    })
+}
+
+static S_NORMALIZE_BOT_MESSAGES_0: wire::Schema = wire::Schema::Dyn;
+static S_NORMALIZE_BOT_MESSAGES_1: wire::Schema = wire::Schema::Dyn;
+static S_NORMALIZE_BOT_MESSAGES_OUT: wire::Schema = wire::Schema::List(&wire::Schema::Obj(&[
+    ("text", wire::Schema::Str16),
+    ("attachment", wire::Schema::Dyn),
+]));
+
+/// `normalizeBotMessages` over the binary wire.
+#[wasm_bindgen(js_name = "normalizeBotMessagesWire")]
+pub fn normalize_bot_messages_wire(len: u32) -> Result<u32, JsError> {
+    wire_io(len, |r, w| {
+        let messages: Value = wire::read_value(r, &S_NORMALIZE_BOT_MESSAGES_0)?;
+        let labels: Value = wire::read_value(r, &S_NORMALIZE_BOT_MESSAGES_1)?;
+        let out = &port::normalize_bot_messages(messages, labels)?;
+        wire::write_value(w, out, &S_NORMALIZE_BOT_MESSAGES_OUT)?;
         Ok(())
     })
 }

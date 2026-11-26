@@ -20,6 +20,11 @@
       "development": "./src/messages/message-quote.ts",
       "default": "./src/messages/message-quote.ts"
     },
+    "./message-preview-bridge": {
+      "types": "./src/messages/preview-message-bridge.ts",
+      "development": "./src/messages/preview-message-bridge.ts",
+      "default": "./src/messages/preview-message-bridge.ts"
+    },
     "./screen-reconnect": {
       "types": "./src/computers/screen-reconnect.ts",
       "development": "./src/computers/screen-reconnect.ts",

@@ -2,9 +2,7 @@
 // RUST_ANYTHING_MODE=old: original only. shadow (default): original result, Rust compared.
 // new: Rust only. Report mismatches with `onMismatch`; counts are in `shadowStats`.
 import { createRequire } from 'node:module'
-import * as legacy0 from '../../../../packages/contracts/src/text/link-label.ts'
-import * as legacy1 from '../../../../packages/contracts/src/text/markdown-text.ts'
-import * as legacy2 from '../../../../packages/contracts/src/text/trim-chars.ts'
+import * as legacy0 from '@rakazo/contracts'
 
 type Mode = 'old' | 'shadow' | 'new'
 export interface Mismatch { fn: string, args: unknown[], expected: unknown, actual: unknown }
@@ -130,14 +128,12 @@ function call(name: string, legacy: any, args: unknown[]): any {
   return expected
 }
 
-export const httpUrl: typeof legacy0.httpUrl = ((...args: unknown[]) => call('httpUrl', legacy0.httpUrl, args)) as any
-
 export const linkLabel: typeof legacy0.linkLabel = ((...args: unknown[]) => call('linkLabel', legacy0.linkLabel, args)) as any
 
-export const droppedTableHtmlText: typeof legacy1.droppedTableHtmlText = ((...args: unknown[]) => call('droppedTableHtmlText', legacy1.droppedTableHtmlText, args)) as any
+export const droppedTableHtmlText: typeof legacy0.droppedTableHtmlText = ((...args: unknown[]) => call('droppedTableHtmlText', legacy0.droppedTableHtmlText, args)) as any
 
-export const decodeHtmlEntities: typeof legacy1.decodeHtmlEntities = ((...args: unknown[]) => call('decodeHtmlEntities', legacy1.decodeHtmlEntities, args)) as any
+export const decodeHtmlEntities: typeof legacy0.decodeHtmlEntities = ((...args: unknown[]) => call('decodeHtmlEntities', legacy0.decodeHtmlEntities, args)) as any
 
-export const trimEndChars: typeof legacy2.trimEndChars = ((...args: unknown[]) => call('trimEndChars', legacy2.trimEndChars, args)) as any
+export const trimEndChars: typeof legacy0.trimEndChars = ((...args: unknown[]) => call('trimEndChars', legacy0.trimEndChars, args)) as any
 
-export const trimStartChars: typeof legacy2.trimStartChars = ((...args: unknown[]) => call('trimStartChars', legacy2.trimStartChars, args)) as any
+export const trimStartChars: typeof legacy0.trimStartChars = ((...args: unknown[]) => call('trimStartChars', legacy0.trimStartChars, args)) as any

@@ -1,16 +1,16 @@
 {"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"delivery"},{"kind":"text","text":"Hidden **prompt**"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
 {"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"text","text":"**Hello**"},{"kind":"text","text":"there"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
 {"fn":"previewMessageText","args":[{"role":"user","blocks":[{"kind":"text","text":"**literal**"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
-{"fn":"previewMessageText","args":[{"role":"user","blocks":[{"kind":"channel_message","provider":"test","channelId":"channel","fromAddress":"sender","fromLabel":"Sender","text":"On my way"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
-{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"ask","text":"Which release?","status":"pending"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
+{"fn":"previewMessageText","args":[{"role":"user","blocks":[{"kind":"channel_message","text":"On my way"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
+{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"ask","text":"Which release?"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
 {"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"ask","text":"Secret request","input":"secret"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
-{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"ask","text":"Approval","approvalEffectId":"approval"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
-{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"ask","text":"Instructions","instructionUpdate":{"botId":"bot","before":"","after":"New","reason":"Update"}}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
+{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"ask","text":"Approval","approvalEffectId":true}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
+{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"ask","text":"Instructions","instructionUpdate":true}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
 {"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"ask","text":"Which release?"},{"kind":"text","text":"**Context**"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
 {"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"image","artifactId":"photo","mimeType":"image/png","name":"photo.png"},{"kind":"ask","text":"Which release?"}]},{"photo":"Foto","attachment":"Anhang","message":"Nachricht"}]}
-{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"file","artifactId":"doc","mimeType":"application/pdf","name":"notes.pdf","size":12},{"kind":"image","artifactId":"photo","mimeType":"image/png","name":"photo.png"}]},{"photo":"Foto","attachment":"Anhang","message":"Nachricht"}]}
-{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"file","artifactId":"doc","mimeType":"application/pdf","name":"notes.pdf","size":12}]},{"photo":"Foto","attachment":"Anhang","message":"Nachricht"}]}
-{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"file","artifactId":"doc","mimeType":"application/pdf","name":"","size":12}]},{"photo":"Foto","attachment":"Anhang","message":"Nachricht"}]}
+{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"file","artifactId":"doc","mimeType":"application/pdf","name":"notes.pdf"},{"kind":"image","artifactId":"photo","mimeType":"image/png","name":"photo.png"}]},{"photo":"Foto","attachment":"Anhang","message":"Nachricht"}]}
+{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"file","artifactId":"doc","mimeType":"application/pdf","name":"notes.pdf"}]},{"photo":"Foto","attachment":"Anhang","message":"Nachricht"}]}
+{"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"file","artifactId":"doc","mimeType":"application/pdf","name":""}]},{"photo":"Foto","attachment":"Anhang","message":"Nachricht"}]}
 {"fn":"previewMessageText","args":[{"role":"bot","blocks":[]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
 {"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"text","text":"## Café 😀\n\n**Ready**"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
 {"fn":"previewMessageText","args":[{"role":"bot","blocks":[{"kind":"ask","text":"\r\n  First line  \rSecond line\nThird line"}]},{"photo":"Photo","attachment":"Attachment","message":"Message"}]}
