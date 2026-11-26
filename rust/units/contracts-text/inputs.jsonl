@@ -1,0 +1,29 @@
+{"fn":"trimEndChars","args":["","-"]}
+{"fn":"trimEndChars","args":["---","-"]}
+{"fn":"trimEndChars","args":["a--b---","--"]}
+{"fn":"trimEndChars","args":["a👍","😀"]}
+{"fn":"trimEndChars","args":["a👍b","😀"]}
+{"fn":"trimStartChars","args":["","-"]}
+{"fn":"trimStartChars","args":["---","-"]}
+{"fn":"trimStartChars","args":["//a/b","//"]}
+{"fn":"trimStartChars","args":["👍a","😀"]}
+{"fn":"httpUrl","args":["https://user:pass@example.com:443/a b?x=1#f"]}
+{"fn":"httpUrl","args":["http://[::1]:80/a"]}
+{"fn":"httpUrl","args":["https://аpple.com/login"]}
+{"fn":"httpUrl","args":["ftp://example.com/a"]}
+{"fn":"httpUrl","args":["not a url"]}
+{"fn":"linkLabel","args":["Post","https://x.com/a/status/1"]}
+{"fn":"linkLabel","args":["https://other.example","https://x.com/"]}
+{"fn":"linkLabel","args":["https://example.com/a b","https://example.com/a%20b"]}
+{"fn":"linkLabel","args":["https://example.com/%zz","https://example.com/%zz"]}
+{"fn":"linkLabel","args":["https://example.com:443/a","https://example.com:443/a"]}
+{"fn":"linkLabel","args":["http://[::1]:80/a","http://[::1]:80/a"]}
+{"fn":"droppedTableHtmlText","args":["<img alt=\"First\" alt=\"Second\">"]}
+{"fn":"droppedTableHtmlText","args":["<img title=\"alt=no\" alt=\"Chart &amp; graph\">"]}
+{"fn":"droppedTableHtmlText","args":["<img data-alt=\"no\">"]}
+{"fn":"droppedTableHtmlText","args":["<img-custom alt=\"no\">"]}
+{"fn":"droppedTableHtmlText","args":["<brX>"]}
+{"fn":"decodeHtmlEntities","args":["&amp;lt;"]}
+{"fn":"decodeHtmlEntities","args":["&AMP; &apos; &unknown; &amp"]}
+{"fn":"decodeHtmlEntities","args":["&#0;&#xD800;&#x110000;&#x10ffff;"]}
+{"fn":"decodeHtmlEntities","args":["&#99999999999999999999;"]}

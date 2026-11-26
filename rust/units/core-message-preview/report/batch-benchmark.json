@@ -1,0 +1,11 @@
+{
+  "command": "node --import=tsx <benchmark-script>",
+  "method": "Four alternating 150 ms rounds per side after warmup; bridge and JSON encoding included; synthetic mixed bot/user messages.",
+  "results": [
+    { "messages": 1, "typescriptNsPerCall": 19910.40318566451, "rustNsPerCall": 19347.3494131304, "speedup": 1.0291023726563797 },
+    { "messages": 6, "typescriptNsPerCall": 20952.647017739906, "rustNsPerCall": 56206.08899297424, "speedup": 0.3727825115239558 },
+    { "messages": 20, "typescriptNsPerCall": 76677.31629392972, "rustNsPerCall": 187090.73900841907, "speedup": 0.40984015559105436 },
+    { "messages": 100, "typescriptNsPerCall": 363856.88295936934, "rustNsPerCall": 886262.9246676514, "speedup": 0.41055184960582175 }
+  ],
+  "verdict": "Keep the batch disabled. JSON/bridge overhead exceeds the saved Markdown work at production-sized batches."
+}

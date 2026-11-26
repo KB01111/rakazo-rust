@@ -7,6 +7,7 @@ import {
   isPageOriginReply,
   memberMessageAlerts,
   messageUnreadFor,
+  normalizeBotMessages,
   otherAuthor,
   payloadAuthor,
   previewMessageText,
@@ -366,6 +367,66 @@ describe("previewMessageText", () => {
       "Attachment",
     );
     expect(previewMessageText({ role: "bot", blocks: [] }, labels)).toBe("Message");
+  });
+});
+
+describe("normalizeBotMessages", () => {
+  const labels = { photo: "Photo", attachment: "Attachment", message: "Message" };
+
+  it("returns an empty batch without manufacturing a preview", () => {
+    expect(normalizeBotMessages([], labels)).toEqual([]);
+  });
+
+  it("keeps input order and duplicate messages", () => {
+    const bot: { role: string; blocks: MessageBlock[] } = {
+      role: "bot",
+      blocks: [{ kind: "text", text: "**Hello**" }],
+    };
+    const user: { role: string; blocks: MessageBlock[] } = {
+      role: "user",
+      blocks: [{ kind: "text", text: "**Literal**" }],
+    };
+    expect(normalizeBotMessages([bot, user, bot], labels)).toEqual([
+      { text: "Hello" },
+      { text: "**Literal**" },
+      { text: "Hello" },
+    ]);
+  });
+
+  it("returns preview text and attachment metadata independently", () => {
+    const messages: { role: string; blocks: MessageBlock[] }[] = [
+      { role: "user", blocks: [file, image, { ...image, artifactId: "second" }] },
+      { role: "user", blocks: [file] },
+    ];
+    expect(normalizeBotMessages(messages, labels)).toEqual([
+      {
+        text: "Photo",
+        attachment: { kind: "image", artifactId: "photo", mimeType: "image/png", name: "" },
+      },
+      {
+        text: "notes.txt",
+        attachment: {
+          kind: "file",
+          artifactId: "document",
+          mimeType: "text/plain",
+          name: "notes.txt",
+        },
+      },
+    ]);
+  });
+
+  it("hides delivery text without hiding standalone attachment metadata", () => {
+    const blocks: MessageBlock[] = [
+      { kind: "delivery" },
+      { kind: "text", text: "Hidden prompt" },
+      image,
+    ];
+    expect(normalizeBotMessages([{ role: "bot", blocks }], labels)).toEqual([
+      {
+        text: "Message",
+        attachment: { kind: "image", artifactId: "photo", mimeType: "image/png", name: "" },
+      },
+    ]);
   });
 });
 

@@ -1,0 +1,97 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "packages/core/src/messages/preview-message-text.ts",
+  "language": "ts",
+  "kind": "wasm",
+  "crate_name": "core-message-preview-rs",
+  "exports": [
+    {
+      "name": "plainTextFromMarkdown",
+      "file": "packages/core/src/messages/preview-message-text.ts",
+      "line": 6,
+      "params": [
+        {
+          "name": "markdown",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "options",
+          "ts_type": "{ maxSource?: number }",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "previewMessageText",
+      "file": "packages/core/src/messages/preview-message-text.ts",
+      "line": 45,
+      "params": [
+        {
+          "name": "message",
+          "ts_type": "{ role: string; blocks: z.infer<typeof z.infer<typeof z.infer<typeof z.infer<typeof MessageBlock>>>>[] }",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "labels",
+          "ts_type": "{ photo: string; attachment: string; message: string }",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "normalizeBotMessages",
+      "file": "packages/core/src/messages/preview-message-text.ts",
+      "line": 81,
+      "params": [
+        {
+          "name": "messages",
+          "ts_type": "readonly { role: string; blocks: z.infer<typeof z.infer<typeof z.infer<typeof z.infer<typeof MessageBlock>>>>[] }[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "labels",
+          "ts_type": "{ photo: string; attachment: string; message: string }",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "{\n  text: string;\n  attachment?: z.infer<typeof ReplyPreviewSchema>[\"attachment\"];\n}[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "compactReplyExcerpt",
+      "file": "packages/core/src/messages/preview-message-text.ts",
+      "line": 19,
+      "reason": "kept on request"
+    },
+    {
+      "name": "replyAttachment",
+      "file": "packages/core/src/messages/preview-message-text.ts",
+      "line": 29,
+      "reason": "kept on request"
+    }
+  ]
+}
