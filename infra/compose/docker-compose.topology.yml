@@ -28,6 +28,35 @@ services:
     command: ["true"]
     restart: "no"
 
+  # The edge is topology-only for now: no published port and no Caddy route. The service exists
+  # so a later preview proof can point one hostname at it without changing this stack.
+  edge-image:
+    image: ${TOPOLOGY_EDGE_IMAGE:-rakazo/edge:topology}
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile
+      target: edge
+    command: ["true"]
+    restart: "no"
+
+  edge:
+    image: ${TOPOLOGY_EDGE_IMAGE:-rakazo/edge:topology}
+    environment:
+      RAKAZO_EDGE_LISTEN: 0.0.0.0:3100
+      RAKAZO_EDGE_UPSTREAM: http://api:3100
+      RAKAZO_EDGE_CLIENT_IP_HEADER: x-forwarded-for
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65532:65532"
+    depends_on:
+      edge-image:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+
   supervisor:
     image: ${TOPOLOGY_APP_IMAGE:-rakazo/app:topology}
     command: ["pnpm", "--filter", "@rakazo/sandbox-supervisor", "start"]

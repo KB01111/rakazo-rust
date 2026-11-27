@@ -12,6 +12,7 @@ Updated: 2026-11-27
 - Second unit: `rust/units/core-message-preview` is correctness-proven but performance-held.
 - Preview batch: `normalizeBotMessages` is correctness-proven through a compact bridge DTO but performance-held at production batch sizes; no renderer integration exists.
 - Third unit: `rust/units/api-message-search` is correctness-proven through a typed binary page call. Every measured caller batch is still slower than TypeScript, so the crate stays disabled and API packaging is unchanged.
+- Wave 0 edge: `rust/edge` is a transport-only HTTP/1.1 proxy with 72 native tests on Windows and 73 on Unix, 6 Node parity cases, a mechanical no-buffering check, Docker and topology wiring. It has no traffic path; Caddy remains the public TLS/HTTP2 terminator.
 
 ## First-unit evidence
 
@@ -54,6 +55,18 @@ Updated: 2026-11-27
 - Focused TypeScript tests: 42/42 passed; core and API typechecks passed; repository checks 159/159 passed.
 - Activation: none. No API Wasm packaging change; the TypeScript caller remains authoritative.
 
+## API edge evidence
+
+- Crate: `rust/edge`; binary `rakazo-edge`; isolated `[workspace]`; edition 2024; `rust-version = "1.97"`; built and checked with Rust 1.100.0.
+- Surface: HTTP/1.1 only. One proxy handler preserves the raw method, path, and query, streams both bodies, strips hop-by-hop headers and `Connection` tokens, keeps `Host` and `Content-Length`, drops `Transfer-Encoding`, appends the TCP peer to `X-Forwarded-For`, and preserves every `Set-Cookie` value separately.
+- Denial and upgrade: `/internal/*` is 404 at the edge. Only `GET /api/devices/connect` WebSocket upgrades use a dedicated `hyper::client::conn::http1` connection; every other upgrade is 404. A 401 keeps `x-rakazo-device-revoked`.
+- Shutdown: SIGTERM drops the listener first, disables keep-alive, lets in-flight requests finish, and aborts streams and upgrades at the 30-second grace deadline. Logs are JSON and omit query strings, cookies, authorization, and WebSocket headers.
+- Tests: 72 native tests pass on Windows and 73 on Unix (the extra test sends a real SIGTERM). Node parity: `EDGE_BIN=<binary> node --test scripts/edge/parity.test.mjs` passes 6/6; without `EDGE_BIN` it skips. The mechanical check rejects `collect`, `to_bytes`, `aggregate`, `serde_json`, `read_to_end`, `BytesMut`, and `Vec<u8>` in `src/proxy.rs`.
+- Commands: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`, and `cargo build --release --locked` pass. Repository checks are 161/161.
+- Packaging: `infra/compose/Dockerfile` has a named `edge` stage on `rust:1.100-bookworm`; `infra/compose/docker-compose.topology.yml` has an `edge` service with no published port, `read_only`, `cap_drop: ALL`, and `no-new-privileges`. Production Compose and Caddy routing are unchanged. `rust/edge/deny.toml` is checked by `cargo-deny` in the `rust-edge` CI job and dependency-security workflow.
+- Known difference: when a request carries both `Content-Length` and `Transfer-Encoding`, Hyper uses chunked framing and removes `Content-Length`, while Node rejects it. The edge never forwards both. Treat this with the Node/hyper malformed-request risk.
+- Topology-preview blocker: no traffic path exists. The next gate is a full topology or preview run through the edge with signup cookies, RPC SSE, ZIP export, and the device socket; production also needs the edge in `TRUSTED_PROXIES` and a one-config rollback.
+
 ## Important implementation details
 
 - `httpUrl` is TypeScript-only. Only the five recorded contracts-text exports may be claimed as ported.
@@ -72,7 +85,7 @@ Updated: 2026-11-27
 
 ## Next unit
 
-The API message-search projection proves a compact binary boundary, but it is still slower than the TypeScript primitives at every measured page size. Do not port another JSON-shaped server projection or another tiny leaf for speed. The next unit needs a caller that does substantially more per crossing, or it should stay in TypeScript. Before any production call, decide whether the API should ship a Wasm module at all; that packaging change is separate from this proof crate. Keep all proof crates disabled until a caller-inclusive integration proves neutral or faster. Perform a read-only scope review and get user approval before bridging. Do not combine `markdown-plain.ts` and `message-quote.ts`: quote derivation needs a proven Rust CommonMark/GFM dependency and renderer-parity corpus.
+The Wave 0 edge must prove itself in topology or preview before any production traffic moves: run signup cookies, RPC SSE, ZIP export, and the device socket through Caddy to the edge, then add the edge to `TRUSTED_PROXIES` with a one-config rollback. Do not port another JSON-shaped server projection or another tiny leaf for speed. The next code unit needs a caller that does substantially more per crossing, or it should stay in TypeScript. Before any production call, decide whether the API should ship a Wasm module at all; that packaging change is separate from this proof crate. Keep all proof crates disabled until a caller-inclusive integration proves neutral or faster. Perform a read-only scope review and get user approval before bridging. Do not combine `markdown-plain.ts` and `message-quote.ts`: quote derivation needs a proven Rust CommonMark/GFM dependency and renderer-parity corpus.
 
 ## References
 
@@ -85,7 +98,8 @@ The API message-search projection proves a compact binary boundary, but it is st
 - Second-unit plan: `docs/superpowers/plans/2026-11-26-preview-message-text-rust-port.md`
 - Preview-batch plan: `docs/superpowers/plans/2026-11-26-preview-batch-rust-port.md`
 - API message-search plan: `docs/superpowers/plans/2026-11-27-api-message-search-rust-port.md`
+- API edge plan: `docs/superpowers/plans/2026-11-27-api-edge-rust-proxy.md`
 - Research: `rust/research/`
-- Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`
+- Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`, `rust/edge/`
 
 Load the `rust-anything` skill and read `whole-app.md` before continuing.

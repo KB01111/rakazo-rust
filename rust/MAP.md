@@ -10,15 +10,15 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 - Repository: `main` at `0b27f148b2274eb4ebc580923ed1a51f73a15157`.
 - Analyzer: 566 units; 240 ready, 188 caution, 3 blocked, 135 keep, 1 parse error.
-- Rust crates: three proof crates at `rust/units/contracts-text`, `rust/units/core-message-preview` and `rust/units/api-message-search`; no production unit enabled.
+- Rust crates: three proof crates at `rust/units/contracts-text`, `rust/units/core-message-preview` and `rust/units/api-message-search`, plus the Wave 0 transport edge at `rust/edge`; no production unit enabled and no traffic routed.
 - First approved approach: Rust core plus compatibility islands.
-- Current phase: API message-search projection is correctness-proven through a typed binary page call; every caller-level measurement is still slower than TypeScript, so the crate stays disabled and the API keeps its current JavaScript build.
+- Current phase: API message-search projection is correctness-proven through a typed binary page call; every caller-level measurement is still slower than TypeScript, so the crate stays disabled and the API keeps its current JavaScript build. The Wave 0 API edge is built and conformance-tested behind no traffic path.
 - Whole-app HTTP recording: pending a reproducible local API/database harness.
-- Front door: pending whole-app recording; no production route has moved.
+- Front door: the Wave 0 Rust edge exists but has no production route; Caddy remains the public TLS/HTTP2 terminator.
 
 ## Decision index
 
-- ADR-001 through ADR-016: see `DECISIONS.md`.
+- ADR-001 through ADR-017: see `DECISIONS.md`.
 - Port rules: see `RULES.md`.
 - Domain names: see `GLOSSARY.md`.
 - Research: see `research/`.
@@ -31,9 +31,9 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 | --- | --- | --- |
 | Migration spec, plan, decisions, glossary, rules | done (2026-11-26) | Foundation documents written; first-unit plan is executable. |
 | Rust toolchain | done (2026-11-26) | `rust/rust-toolchain.toml` pins Rust 1.100.0; wasm target installed. |
-| Rust workspace | open | Add workspace metadata when the API front door is scaffolded. |
+| Rust workspace | scaffolded (2026-11-27) | `rust/edge` is an isolated package with `[workspace]`; a shared workspace is still open. |
 | Whole-app behavior corpus | open | Split API, worker, desktop, web, and mobile by process/topology. |
-| Rust API edge and fallback | open | Proxy all routes first; preserve streaming and WebSocket upgrades. |
+| Rust API edge and fallback | topology-only (2026-11-27) | `rust/edge` proxies HTTP/1.1 with raw path/query passthrough, streamed bodies, separate `Set-Cookie` lines, appended `X-Forwarded-For`, a device-upgrade tunnel, `/internal/*` denial, and SIGTERM drain. 72 native tests pass on Windows and 73 on Unix; 6 Node parity cases pass. The topology Compose service has no published port and Caddy has no route. |
 
 ### Wave 1: Pure leaf units
 
@@ -43,12 +43,12 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 | `previewMessageText` plain-preview aggregate | gate passed; performance-held (2026-11-27) | 1,038/1,038 recorded and 1,410/1,410 fresh cases match. `plainTextFromMarkdown` is 1.79x faster, but `previewMessageText` is 0.23x across wasm; not enabled. Next port must batch or include callers. |
 | `normalizeBotMessages` preview batch | gate passed; performance-held (2026-11-27) | 1,038/1,038 recorded and 1,410/1,410 fresh cases match through the compact bridge DTO. Caller-level speedup is 1.33x at 1 message, 1.03x at 6, 0.84x at 20 and 0.65x at 100; not enabled. |
 | API message-search projection (`packages/core/src/primitives/search.ts`) | gate passed; performance-held (2026-11-27) | 315/315 recorded and 1,161/1,161 fresh cases match, seed `664917055`. The typed binary page call is 0.06x at 0 rows, 0.19x at 1, 0.77x at 20, 0.72x at 100 and 0.80x at 200. Not enabled; no API Wasm packaging change. |
-| `packages/logging/src/bounded-event.ts` | open | Analyzer start-here. |
-| `packages/i18n/src/cron.ts` | open | Timezone and scheduling traps require recorded cases. |
+| `packages/logging/src/bounded-event.ts` | kept (2026-11-27) | NO-GO: depends on arbitrary `JSON.stringify`/`JSON.parse`, `toJSON`, getters, proxies, cycles, BigInt, Date, buffers, and lone surrogates; capture cannot record it and the wrapper changes semantics. Keep TypeScript. |
+| `packages/i18n/src/cron.ts` | kept (2026-11-27) | NO-GO: Lingui macros need the build transform, the active catalog is global state, `cronLabels` returns functions and preserves object identity for `en`, and no deployable bridge exists for web/mobile. Keep TypeScript. |
 | `packages/i18n/src/meeting.ts` | open | Locale and formatting parity. |
-| `infra/sandboxes/supervisor/src/readiness.ts` | open | Pure readiness/parser behavior. |
-| `packages/adapter-kit/src/model-errors.ts` | open | Provider-neutral error contracts. |
-| `packages/core/src/asks/` | open | Domain state and validation. |
+| `infra/sandboxes/supervisor/src/readiness.ts` | kept (2026-11-27) | NO-GO for wasm: async HTTP and live Docker readiness, loopback fixture servers, Docker.Container inputs, and long intentional timeouts. Port with the native supervisor in Wave 5. |
+| `packages/adapter-kit/src/model-errors.ts` | kept (2026-11-27) | NO-GO for production: behavior depends on Error identity (`instanceof`), stacks, class rank, and `Date.now()`; JSON capture erases it. Keep TypeScript. |
+| `packages/core/src/asks/` | kept (2026-11-27) | NO-GO: `separateAskAnswers` returns original block references consumed with `Set.has`, which JSON revive cannot preserve; the predicates are per-block render hot paths and the snapshot helpers receive whole snapshots. Keep TypeScript under ADR-017. |
 
 ### Wave 2: Data and crypto compatibility
 
@@ -154,6 +154,21 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 - Typed binary path: `bench/typed-wire-differential.mjs` compares 83 valid corpus cases and rejects truncated input and unpaired surrogates. Complete-path speedup (encoding, wasm call and decoding included) is 0.06x at 0 rows, 0.19x at 1, 0.77x at 20, 0.72x at 100 and 0.80x at 200; the JSON oracle is about 12x slower per call. Evidence: `rust/units/api-message-search/report/typed-wire-differential.json`.
 - Focused TypeScript tests: 42/42 passed; API typecheck passed; repository checks 159/159 passed; `git diff --check` clean.
 - Activation: none. There is no API Wasm packaging change in this unit, so the crate has no production import and the TypeScript caller remains authoritative.
+
+## API edge checkpoint
+
+- Crate: `rust/edge`; binary `rakazo-edge`; isolated `[workspace]`; edition 2024; `rust-version = "1.97"`; built with Rust 1.100.0.
+- Surface: HTTP/1.1 only behind Caddy. No TLS, compression, CORS, JSON parsing, or body buffering.
+- Forwarding: one handler preserves the raw method, path, and query and streams both bodies. It strips hop-by-hop headers and `Connection` tokens, keeps `Host` (`set_host(false)`), keeps `Content-Length`, drops `Transfer-Encoding`, appends the TCP peer to `X-Forwarded-For`, and preserves every `Set-Cookie` value separately.
+- Denial and tunnel: `/internal/*` returns 404 at the edge. Only `GET /api/devices/connect` WebSocket upgrades tunnel through a dedicated `hyper::client::conn::http1` connection. Other upgrades return 404; a 401 response keeps `x-rakazo-device-revoked`.
+- Shutdown: SIGTERM drops the listener first, stops keep-alive, lets in-flight requests finish, and aborts streams and upgrades at the 30-second grace deadline. JSON logs carry only method, path without query, status, duration, and peer.
+- Native tests: 72 pass on Windows (`cargo test --locked`); 73 on Unix, where the SIGTERM process test runs. Coverage includes 20 MiB request bodies, chunked bodies, SSE, NDJSON, and binary first chunks, client abort cancellation, two `Set-Cookie` lines with `Expires`, duplicate and case-preserved headers, spoofed `X-Forwarded-For` chains, 12 KiB cookies with 150 headers, raw paths (`%2F`, `//`, trailing `?`, encoded `..`), `HEAD`/204/304, `Expect: 100-continue`, extension methods, keep-alive reuse, 502 and mid-body truncation, 101/401 upgrade behavior, half-close, wrong-path denial, and shutdown drain.
+- Node parity: `EDGE_BIN=<binary> node --test scripts/edge/parity.test.mjs` passes 6/6 cases: two cookies with `Expires`, SSE flush timing, `checkContinue`, upgrade echo, 401 upgrade with the revocation header, and slow headers with abrupt disconnect. Without `EDGE_BIN` the script skips.
+- Mechanical checks: `scripts/checks/edge-no-body-buffering.test.mjs` rejects `collect`, `to_bytes`, `aggregate`, `serde_json`, `read_to_end`, `BytesMut`, and `Vec<u8>` in `src/proxy.rs`. Repository checks are 161/161.
+- Build and packaging: `cargo fmt --check` and `clippy --all-targets -D warnings` are clean; `cargo build --release --locked` succeeds. The Dockerfile has a named `edge` stage on `rust:1.100-bookworm`; the topology Compose file has an `edge` service with no published port, `read_only`, `cap_drop: ALL`, and `no-new-privileges`. Production Compose and Caddy routing are unchanged.
+- Dependency audit: `rust/edge/deny.toml` runs through `cargo-deny` in the `rust-edge` CI job and in the dependency-security workflow. Current warnings only: duplicate `winnow` versions from `toml`, and unused license allowances.
+- Known difference: Hyper chooses chunked framing and removes `Content-Length` when a request carries both `Content-Length` and `Transfer-Encoding`; Node rejects the request. The edge never forwards both framings. Track this with the Node/hyper malformed-request risk.
+- Topology-preview blocker: the edge has no traffic path. The next proof must run the full topology with Caddy in front of the edge (or one preview hostname) and verify signup cookies, RPC SSE, ZIP export, and the device socket; production also needs the edge in `TRUSTED_PROXIES` and a one-config rollback. No traffic may move before that gate.
 
 ## Checkpoint review fixes
 

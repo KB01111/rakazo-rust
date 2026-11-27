@@ -18,6 +18,10 @@
 | RLS | PostgreSQL row-level security enforcing Space/user context. | `RlsContext` on the active connection/transaction |
 | Sealed value | Encrypted or wrapped persisted value with a versioned format. | `SealedValue` |
 | Front door | Rust-owned process entry point that routes to Rust or the original fallback. | `rust/app` |
+| Edge | Transport-only HTTP/1.1 proxy in front of the API, behind Caddy. | `rust/edge`, binary `rakazo-edge` |
+| Route mode | Per-route switch between proxying, shadowing, canarying, and Rust ownership. Wave 0 implements only `off`. | `RouteMode` |
+| Tunnel | A dedicated upgraded connection whose bytes are copied in both directions without parsing. | `copy_bidirectional` in `rust/edge/src/upgrade.rs` |
+| Topology preview | A production-shaped Compose or preview run used to prove cookies, SSE, exports, and device upgrades before traffic moves. | `docker-compose.topology.yml` edge service |
 | Island | Retained browser, WebView, JavaScript, or native subsystem behind a narrow boundary. | `*Island` adapter |
 | Sidecar | Separate process hosting a temporary compatibility implementation. | `*Sidecar` adapter |
 | Unit | Smallest independently recorded, ported, benchmarked, and gated behavior. | Crate under `rust/` |

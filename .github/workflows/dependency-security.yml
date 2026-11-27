@@ -12,6 +12,9 @@ on:
       - "pnpm-workspace.yaml"
       # Its packageManager field picks the pnpm that runs the audit.
       - "package.json"
+      # cargo-deny audits the edge's Cargo lock, not pnpm's.
+      - "rust/edge/Cargo.lock"
+      - "rust/edge/deny.toml"
   push:
     branches: [main]
   schedule:
@@ -50,6 +53,20 @@ jobs:
           name: dependency-audit
           path: dependency-audit.json
           if-no-files-found: error
+
+  rust-edge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Audit the Rust edge lock
+        uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2
+        with:
+          manifest-path: rust/edge/Cargo.toml
+          arguments: --config rust/edge/deny.toml
+          rust-version: 1.100.0
 
   image-tags:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

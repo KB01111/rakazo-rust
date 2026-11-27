@@ -61,6 +61,18 @@ RUN RAKAZO_ALLOW_DEV_SECRETS=1 pnpm --filter @rakazo/web build
 RUN find . -name node_modules -type d -prune -exec rm -rf {} + \
   && rm -rf apps/desktop apps/mobile apps/www docs examples
 
+# The transport-only edge is built separately and never becomes the default image stage.
+FROM rust:1.100-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS edge-build
+WORKDIR /edge
+COPY --chmod=755 rust/edge ./
+RUN cargo build --release --locked
+
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS edge
+COPY --from=edge-build /edge/target/release/rakazo-edge /usr/local/bin/rakazo-edge
+USER 65532:65532
+EXPOSE 3100
+CMD ["/usr/local/bin/rakazo-edge"]
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 COPY infra/sandboxes/computer/apt-security.sh /tmp/apt-security.sh
 RUN /tmp/apt-security.sh
