@@ -122,6 +122,12 @@ async fn denies_internal_paths_without_contacting_the_api() {
         "/internal",
         "/internal/health",
         "/internal/metrics?secret=1",
+        "/foo/../internal/health",
+        "/%2e/internal/health",
+        "/%2E/internal/health",
+        "/%69nternal/health",
+        "/foo/%2e%2e/internal/health?query=1",
+        "/foo/%2E%2E/internal/health",
     ] {
         let result = client
             .send(edge.addr, "GET", path, &[], body_empty())

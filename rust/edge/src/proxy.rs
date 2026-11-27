@@ -36,7 +36,67 @@ pub struct AppState {
 }
 
 pub fn is_internal(path: &str) -> bool {
-    path == "/internal" || path.starts_with("/internal/")
+    let normalized = normalize_for_route(path);
+    normalized == "/internal" || normalized.starts_with("/internal/")
+}
+
+/// Hono normalizes dot segments and decodes unreserved percent encodings before routing. Repeat
+/// that normalization for the `/internal` check only; the forwarded request keeps the raw path.
+fn normalize_for_route(path: &str) -> String {
+    remove_dot_segments(&decode_unreserved(path))
+}
+
+fn decode_unreserved(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut output = String::with_capacity(path.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+        {
+            let value = high * 16 + low;
+            if value.is_ascii_alphanumeric() || matches!(value, b'-' | b'.' | b'_' | b'~') {
+                output.push(char::from(value));
+                index += 3;
+                continue;
+            }
+        }
+        let Some(character) = path[index..].chars().next() else {
+            break;
+        };
+        output.push(character);
+        index += character.len_utf8();
+    }
+    output
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn remove_dot_segments(path: &str) -> String {
+    let mut segments = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            segment => segments.push(segment),
+        }
+    }
+    if segments.is_empty() {
+        "/".to_string()
+    } else {
+        format!("/{}", segments.join("/"))
+    }
 }
 
 pub(crate) fn empty_body() -> ProxyBody {

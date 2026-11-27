@@ -179,7 +179,8 @@ git diff --check
 Tasks 1 through 6 are implemented and verified offline. No production traffic path exists.
 
 - Crate: `rust/edge`, isolated `[workspace]`, edition 2024, `rust-version = "1.97"`, built with Rust 1.100.0.
-- Native tests: 72 pass on Windows and 73 on Unix, where the SIGTERM process test runs. The suites cover config/route rejection, header and cookie fidelity, raw paths, streaming, abort cancellation, malformed framing normalization, upgrade tunnel behavior, and shutdown.
+- Native tests: 81 pass on Windows and 82 on Unix, where the SIGTERM process test runs. The suites cover config/route rejection, header and cookie fidelity, raw paths, streaming, abort cancellation, malformed framing normalization, upgrade tunnel behavior, and shutdown.
+- Review fixes: the `/internal` check normalizes dot segments and decodes unreserved percent encodings without changing the forwarded path; non-Unicode environment values and arguments return configuration/usage errors; transient accept errors continue, descriptor exhaustion backs off, and only fatal listener errors stop the loop; the CLI tests clear all four edge variables.
 - Node parity: 6/6 cases pass with `EDGE_BIN` set; the script skips without it.
 - Mechanical check: `scripts/checks/edge-no-body-buffering.test.mjs` passes; repository checks are 161/161.
 - Verification commands: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`, `cargo build --release --locked`, Node parity, the no-buffering check, `pnpm checks`, and `git diff --check` all pass.

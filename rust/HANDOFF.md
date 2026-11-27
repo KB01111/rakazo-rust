@@ -12,7 +12,7 @@ Updated: 2026-11-27
 - Second unit: `rust/units/core-message-preview` is correctness-proven but performance-held.
 - Preview batch: `normalizeBotMessages` is correctness-proven through a compact bridge DTO but performance-held at production batch sizes; no renderer integration exists.
 - Third unit: `rust/units/api-message-search` is correctness-proven through a typed binary page call. Every measured caller batch is still slower than TypeScript, so the crate stays disabled and API packaging is unchanged.
-- Wave 0 edge: `rust/edge` is a transport-only HTTP/1.1 proxy with 72 native tests on Windows and 73 on Unix, 6 Node parity cases, a mechanical no-buffering check, Docker and topology wiring. It has no traffic path; Caddy remains the public TLS/HTTP2 terminator.
+- Wave 0 edge: `rust/edge` is a transport-only HTTP/1.1 proxy with 81 native tests on Windows and 82 on Unix, 6 Node parity cases, a mechanical no-buffering check, Docker and topology wiring. It has no traffic path; Caddy remains the public TLS/HTTP2 terminator.
 
 ## First-unit evidence
 
@@ -59,9 +59,9 @@ Updated: 2026-11-27
 
 - Crate: `rust/edge`; binary `rakazo-edge`; isolated `[workspace]`; edition 2024; `rust-version = "1.97"`; built and checked with Rust 1.100.0.
 - Surface: HTTP/1.1 only. One proxy handler preserves the raw method, path, and query, streams both bodies, strips hop-by-hop headers and `Connection` tokens, keeps `Host` and `Content-Length`, drops `Transfer-Encoding`, appends the TCP peer to `X-Forwarded-For`, and preserves every `Set-Cookie` value separately.
-- Denial and upgrade: `/internal/*` is 404 at the edge. Only `GET /api/devices/connect` WebSocket upgrades use a dedicated `hyper::client::conn::http1` connection; every other upgrade is 404. A 401 keeps `x-rakazo-device-revoked`.
-- Shutdown: SIGTERM drops the listener first, disables keep-alive, lets in-flight requests finish, and aborts streams and upgrades at the 30-second grace deadline. Logs are JSON and omit query strings, cookies, authorization, and WebSocket headers.
-- Tests: 72 native tests pass on Windows and 73 on Unix (the extra test sends a real SIGTERM). Node parity: `EDGE_BIN=<binary> node --test scripts/edge/parity.test.mjs` passes 6/6; without `EDGE_BIN` it skips. The mechanical check rejects `collect`, `to_bytes`, `aggregate`, `serde_json`, `read_to_end`, `BytesMut`, and `Vec<u8>` in `src/proxy.rs`.
+- Denial and upgrade: `/internal/*` is 404 at the edge after normalizing dot segments and decoding unreserved percent encodings for the check only; the forwarded path stays raw. Only `GET /api/devices/connect` WebSocket upgrades use a dedicated `hyper::client::conn::http1` connection; every other upgrade is 404. A 401 keeps `x-rakazo-device-revoked`.
+- Shutdown: SIGTERM drops the listener first, disables keep-alive, lets in-flight requests finish, and aborts streams and upgrades at the 30-second grace deadline. Transient accept errors continue, descriptor exhaustion backs off, and only fatal listener errors stop the loop. Logs are JSON and omit query strings, cookies, authorization, and WebSocket headers.
+- Tests: 81 native tests pass on Windows and 82 on Unix (the extra test sends a real SIGTERM). Node parity: `EDGE_BIN=<binary> node --test scripts/edge/parity.test.mjs` passes 6/6; without `EDGE_BIN` it skips. The mechanical check rejects `collect`, `to_bytes`, `aggregate`, `serde_json`, `read_to_end`, `BytesMut`, and `Vec<u8>` in `src/proxy.rs`.
 - Commands: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`, and `cargo build --release --locked` pass. Repository checks are 161/161.
 - Packaging: `infra/compose/Dockerfile` has a named `edge` stage on `rust:1.100-bookworm`; `infra/compose/docker-compose.topology.yml` has an `edge` service with no published port, `read_only`, `cap_drop: ALL`, and `no-new-privileges`. Production Compose and Caddy routing are unchanged. `rust/edge/deny.toml` is checked by `cargo-deny` in the `rust-edge` CI job and dependency-security workflow.
 - Known difference: when a request carries both `Content-Length` and `Transfer-Encoding`, Hyper uses chunked framing and removes `Content-Length`, while Node rejects it. The edge never forwards both. Treat this with the Node/hyper malformed-request risk.

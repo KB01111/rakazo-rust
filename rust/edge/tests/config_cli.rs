@@ -9,6 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::{Request, StatusCode};
 use hyper::body::Incoming;
+use rakazo_edge::config::{CLIENT_IP_HEADER_ENV, LISTEN_ENV, ROUTES_ENV, UPSTREAM_ENV};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -43,7 +44,10 @@ impl Drop for TempRoutes {
 
 fn edge_command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rakazo-edge"));
-    command.env_remove("RAKAZO_EDGE_ROUTES");
+    // Tests start with no inherited edge configuration, so a developer's shell cannot change them.
+    for name in [LISTEN_ENV, UPSTREAM_ENV, ROUTES_ENV, CLIENT_IP_HEADER_ENV] {
+        command.env_remove(name);
+    }
     command
 }
 
@@ -125,6 +129,59 @@ async fn check_rejects_bad_configuration() {
             combined.contains(expected),
             "expected {expected:?} in {combined}"
         );
+    }
+}
+
+#[tokio::test]
+async fn non_unicode_environment_returns_a_configuration_error() {
+    let output = edge_command()
+        .arg("--check")
+        .env(UPSTREAM_ENV, non_unicode_os())
+        .output()
+        .await
+        .unwrap();
+    assert!(!output.status.success());
+    let combined = combined_output(&output);
+    assert!(
+        !combined.to_ascii_lowercase().contains("panicked"),
+        "{combined}"
+    );
+    assert!(combined.contains("must be valid Unicode"), "{combined}");
+}
+
+#[tokio::test]
+async fn non_unicode_argument_returns_a_usage_error() {
+    let output = edge_command().arg(non_unicode_os()).output().await.unwrap();
+    assert!(!output.status.success());
+    let combined = combined_output(&output);
+    assert!(
+        !combined.to_ascii_lowercase().contains("panicked"),
+        "{combined}"
+    );
+    assert!(
+        combined.contains("arguments must be valid Unicode"),
+        "{combined}"
+    );
+}
+
+fn combined_output(output: &std::process::Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn non_unicode_os() -> std::ffi::OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(vec![0xff])
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        std::ffi::OsString::from_wide(&[0xd800])
     }
 }
 

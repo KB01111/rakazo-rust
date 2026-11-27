@@ -26,6 +26,32 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const UPSTREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 pub const MAX_HEADERS: usize = 256;
 
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+#[cfg(unix)]
+const EMFILE_RAW: i32 = 24;
+#[cfg(windows)]
+const EMFILE_RAW: i32 = 10024;
+#[cfg(not(any(unix, windows)))]
+const EMFILE_RAW: i32 = 24;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AcceptAction {
+    Continue,
+    Backoff,
+    Fatal,
+}
+
+fn accept_action(error: &io::Error) -> AcceptAction {
+    match error.kind() {
+        io::ErrorKind::Interrupted
+        | io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::WouldBlock => AcceptAction::Continue,
+        _ if error.raw_os_error() == Some(EMFILE_RAW) => AcceptAction::Backoff,
+        _ => AcceptAction::Fatal,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ServeOptions {
     pub header_read_timeout: Duration,
@@ -97,12 +123,25 @@ pub async fn serve(
                     serve_connection(stream, peer, state, token, options).await;
                 });
             }
-            Err(error) => {
-                logger.error("accept failed");
-                connections.abort_all();
-                state.force.cancel();
-                return Err(error);
-            }
+            Err(error) => match accept_action(&error) {
+                AcceptAction::Continue => {
+                    logger.error("accept interrupted");
+                    tokio::task::yield_now().await;
+                }
+                AcceptAction::Backoff => {
+                    logger.error("accept resource exhausted");
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = tokio::time::sleep(ACCEPT_BACKOFF) => {}
+                    }
+                }
+                AcceptAction::Fatal => {
+                    logger.error("accept failed");
+                    connections.abort_all();
+                    state.force.cancel();
+                    return Err(error);
+                }
+            },
         }
     }
 
@@ -193,4 +232,50 @@ pub fn termination_requested() -> io::Result<impl std::future::Future<Output = (
     Ok(async {
         let _ = tokio::signal::ctrl_c().await;
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error, ErrorKind};
+
+    use super::{AcceptAction, EMFILE_RAW, accept_action};
+
+    #[test]
+    fn treats_interrupted_and_aborted_accepts_as_transient() {
+        for kind in [
+            ErrorKind::Interrupted,
+            ErrorKind::ConnectionAborted,
+            ErrorKind::ConnectionReset,
+            ErrorKind::WouldBlock,
+        ] {
+            assert_eq!(
+                accept_action(&Error::from(kind)),
+                AcceptAction::Continue,
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn backs_off_when_descriptors_are_exhausted() {
+        assert_eq!(
+            accept_action(&Error::from_raw_os_error(EMFILE_RAW)),
+            AcceptAction::Backoff
+        );
+    }
+
+    #[test]
+    fn exits_only_on_fatal_listener_errors() {
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::InvalidInput,
+            ErrorKind::AddrInUse,
+        ] {
+            assert_eq!(
+                accept_action(&Error::from(kind)),
+                AcceptAction::Fatal,
+                "{kind:?}"
+            );
+        }
+    }
 }

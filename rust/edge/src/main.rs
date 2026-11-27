@@ -38,18 +38,30 @@ fn main() -> ExitCode {
     }
 }
 
+fn parse_arguments<I>(arguments: I) -> Result<bool, std::io::Error>
+where
+    I: IntoIterator<Item = std::ffi::OsString>,
+{
+    let arguments = arguments
+        .into_iter()
+        .map(|argument| {
+            argument.into_string().map_err(|_| {
+                std::io::Error::new(ErrorKind::InvalidInput, "arguments must be valid Unicode")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    match arguments.as_slice() {
+        [] => Ok(false),
+        [argument] if argument == "--check" => Ok(true),
+        _ => Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "usage: rakazo-edge [--check]",
+        )),
+    }
+}
+
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    let check = match arguments.as_slice() {
-        [] => false,
-        [argument] if argument == "--check" => true,
-        _ => {
-            return Err(Box::new(std::io::Error::new(
-                ErrorKind::InvalidInput,
-                "usage: rakazo-edge [--check]",
-            )));
-        }
-    };
+    let check = parse_arguments(std::env::args_os().skip(1))?;
 
     let logger = Logger::stdout();
     let config = match EdgeConfig::from_env() {
@@ -85,4 +97,42 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     logger.listening(address);
     shutdown::serve(listener, config, logger, shutdown, ServeOptions::default()).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::parse_arguments;
+
+    #[test]
+    fn parses_the_supported_argument_set() {
+        assert!(!parse_arguments(Vec::<OsString>::new()).unwrap());
+        assert!(parse_arguments(vec![OsString::from("--check")]).unwrap());
+    }
+
+    #[test]
+    fn rejects_unknown_arguments() {
+        let error = parse_arguments(vec![OsString::from("--other")]).unwrap_err();
+        assert!(error.to_string().contains("usage"));
+    }
+
+    #[test]
+    fn rejects_non_unicode_arguments_without_panicking() {
+        let error = parse_arguments(vec![non_unicode_os()]).unwrap_err();
+        assert!(error.to_string().contains("valid Unicode"));
+    }
+
+    fn non_unicode_os() -> OsString {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(vec![0xff])
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            OsString::from_wide(&[0xd800])
+        }
+    }
 }

@@ -4,6 +4,7 @@
 //! switch is a configuration change rather than a new code path.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::net::SocketAddr;
@@ -74,9 +75,26 @@ pub struct EdgeConfig {
 }
 
 impl EdgeConfig {
-    /// Reads the process environment. Missing optional values take their defaults.
+    /// Reads the process environment. Missing optional values take their defaults. Only the four
+    /// edge variables are read, and a non-Unicode value is a configuration error rather than a
+    /// panic.
     pub fn from_env() -> Result<Self, ConfigError> {
-        let values = std::env::vars().collect::<HashMap<_, _>>();
+        Self::from_lookup(|name| std::env::var_os(name))
+    }
+
+    fn from_lookup<F>(lookup: F) -> Result<Self, ConfigError>
+    where
+        F: Fn(&str) -> Option<OsString>,
+    {
+        let mut values = HashMap::new();
+        for name in [LISTEN_ENV, UPSTREAM_ENV, ROUTES_ENV, CLIENT_IP_HEADER_ENV] {
+            if let Some(value) = lookup(name) {
+                let value = value
+                    .into_string()
+                    .map_err(|_| ConfigError::NonUnicodeEnv(name))?;
+                values.insert(name.to_string(), value);
+            }
+        }
         Self::from_values(&values)
     }
 
@@ -266,6 +284,7 @@ pub enum ConfigError {
     InvalidListen(String),
     InvalidUpstream(String),
     InvalidClientIpHeader(String),
+    NonUnicodeEnv(&'static str),
     ReadRoutes {
         path: std::path::PathBuf,
         message: String,
@@ -299,6 +318,9 @@ impl fmt::Display for ConfigError {
                     formatter,
                     "{CLIENT_IP_HEADER_ENV} is not a header name: {value:?}"
                 )
+            }
+            Self::NonUnicodeEnv(name) => {
+                write!(formatter, "{name} must be valid Unicode")
             }
             Self::ReadRoutes { path, message } => {
                 write!(
@@ -510,5 +532,32 @@ mod tests {
         let file = TempRoutes::new("");
         let routes = Routes::from_file(std::path::Path::new(file.path())).unwrap();
         assert!(routes.entries().is_empty());
+    }
+
+    #[test]
+    fn non_unicode_edge_variable_fails() {
+        let bad = non_unicode_os();
+        let error = EdgeConfig::from_lookup(|name| {
+            if name == UPSTREAM_ENV {
+                Some(bad.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap_err();
+        assert!(matches!(error, ConfigError::NonUnicodeEnv(UPSTREAM_ENV)));
+    }
+
+    fn non_unicode_os() -> std::ffi::OsString {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            std::ffi::OsString::from_vec(vec![0xff])
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[0xd800])
+        }
     }
 }
