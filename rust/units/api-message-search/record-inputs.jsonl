@@ -34,6 +34,7 @@
 {"fn":"searchMessageTextRows","args":["back\\slash",[]]}
 {"fn":"searchMessageTextRows","args":["TestTok",[]]}
 {"fn":"searchMessageTextRows","args":["report",[["the quarterly report"]]]}
+{"fn":"searchMessageTextRows","args":["ς",[]]}
 {"fn":"searchMessageTextRows","args":["",[]]}
 {"fn":"searchMessageTextRows","args":["",[["Hello https://example.test"]]]}
 {"fn":"searchMessageTextRows","args":["hello",[[],[]]]}
@@ -77,3 +78,12 @@
 {"fn":"searchMessageTextRows","args":["",[5]]}
 {"fn":"searchMessageTextRows","args":["x",[["a",5]]]}
 {"fn":"searchMessageTextRows","args":["x","ab"]}
+{"fn":"searchMessageTextRows","args":["report",[[null]]]}
+{"fn":"searchMessageTextRows","args":["report",[[{"$undefined":true}]]]}
+{"fn":"searchMessageTextRows","args":["",[[5]]]}
+{"fn":"searchMessageTextRows","args":["",[[{}]]]}
+{"fn":"searchMessageTextRows","args":["",[[null]]]}
+{"fn":"searchMessageTextRows","args":["",[[{"$undefined":true}]]]}
+{"fn":"searchMessageTextRows","args":["report",[[5]]]}
+{"fn":"searchMessageTextRows","args":["report",[[{}]]]}
+{"fn":"searchMessageTextRows","args":["report",[[[]]]]}

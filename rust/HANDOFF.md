@@ -46,11 +46,11 @@ Updated: 2026-11-27
 ## API message-search evidence
 
 - Unit: `apps/api/src/content/search-message-rows.ts`; the message-page loop in `apps/api/src/content/search.ts` calls it once per yielded page.
-- Recorded cases: 293/293 match, including 36 test-derived calls and 43 explicit edge inputs; 8 recorded error cases.
-- Fresh differential cases: 1,160/1,160 match, seed `541581667`.
+- Recorded cases: 303/303 match, including 37 test-derived calls and 52 explicit edge inputs; 17 recorded error cases.
+- Fresh differential cases: 1,160/1,160 match, seed `56239751`.
 - `rust-anything gate`: passed all 15 checks; 13 tracked Rust tests with 27 assertions.
 - Typed binary export: `searchMessageTextRowsTyped` in `src/port.rs` under `typed_wire`, loaded by the hand-owned `typed.cjs`; it is outside `record`/`diff`/`gate`.
-- Typed differential: 83 valid corpus cases match and the malformed cases are rejected. Complete-path speedup is 0.05x at 0 rows, 0.22x at 1, 0.84x at 20, 0.80x at 100 and 0.73x at 200; evidence in `report/typed-wire-differential.json`.
+- Typed differential: 83 valid corpus cases match and the malformed cases are rejected. Complete-path speedup is 0.05x at 0 rows, 0.24x at 1, 0.59x at 20, 0.78x at 100 and 0.79x at 200; evidence in `report/typed-wire-differential.json`.
 - Focused TypeScript tests: 40/40 passed; API typecheck passed; repository checks 159/159 passed.
 - Activation: none. No API Wasm packaging change; the TypeScript caller remains authoritative.
 
@@ -66,7 +66,7 @@ Updated: 2026-11-27
 - `record` accepts one `--inputs` file. Concatenate `test-inputs.jsonl` with the explicit regression inputs for a recording run, then restore `test-inputs.jsonl` because `record --from-tests` rewrites that cache from the current test run.
 - The generated shadows import the originals through package exports. `scripts/checks/rust-shadow-imports.test.mjs` rejects regenerated relative cross-package imports.
 - `api-message-search` combines inputs as follows: `record --from-tests` writes `test-inputs.jsonl`; concatenate it with the explicit `inputs.jsonl` into `record-inputs.jsonl`, then run `record --inputs record-inputs.jsonl`. The last step keeps the test-derived cache intact; do not delete it.
-- The API unit reimplements `matchesSearchQuery`, `snippetAroundMatch` and `extractLinksFromText` on UTF-16 units, so `rust/units/api-message-search/src/port.rs` imports the primitive module by path. The size gate then compares the port with the primitive source it replaces. The deliberate relative import is listed in `scripts/checks/import-boundaries.allowlist.json`.
+- The API unit reimplements `matchesSearchQuery`, `snippetAroundMatch` and `extractLinksFromText` on UTF-16 units, so `apps/api/src/content/search-message-rows.ts` imports the primitive module by path instead of through `@rakazo/core`. That is what the size gate measures: through `@rakazo/core` the crate gate fails only the size check at 836 lines of Rust for 29 lines of TypeScript/JavaScript (28.8x); through the path it counts the 527 lines of primitive source the port replaces and passes at 1.6x. The deliberate relative import is listed in `scripts/checks/import-boundaries.allowlist.json`; remove it only together with a unit-boundary change that makes the primitive source visible to the gate.
 - `typed.cjs` is hand-owned and survives `refresh`; `typed_wire` lives in user-owned `port.rs`. The typed export is not part of `record`/`diff`/`gate`; run `node --import=tsx rust/units/api-message-search/bench/typed-wire-differential.mjs` for its differential and benchmark.
 - API Wasm packaging is the blocker for a production call: `apps/api` has no Wasm build or loader, and adding one is a separate reviewed change. Until then both the JSON oracle and the typed path remain proof-only.
 

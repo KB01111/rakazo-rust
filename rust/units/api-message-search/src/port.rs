@@ -58,7 +58,19 @@ fn match_all_error(input: &TextInput<'_>) -> String {
         TextInput::Json(value) if crate::js::is_undefined(value) => {
             "TypeError: Cannot read properties of undefined (reading 'matchAll')".into()
         }
-        _ => "TypeError: text.matchAll is not a function".into(),
+        _ => {
+            "TypeError: text.matchAll is not a function or its return value is not iterable".into()
+        }
+    }
+}
+
+/// Whether the value is `null` or `undefined`: `field?.toLowerCase()` short-circuits on these, so
+/// matching does not throw and `extractLinksFromText` throws the property access.
+fn is_nullish(input: &TextInput<'_>) -> bool {
+    match input {
+        TextInput::Json(Value::Null) => true,
+        TextInput::Json(value) => crate::js::is_undefined(value),
+        TextInput::Units(_) => false,
     }
 }
 
@@ -116,7 +128,9 @@ pub fn search_message_text_rows(query: Value, rows: Value) -> Result<Value, Stri
             let query = prepared_query.as_deref().unwrap_or(&[]);
             match input.units() {
                 Some(units) => texts_units.push(units),
-                None if query.is_empty() => return Err(match_all_error(&input)),
+                None if is_nullish(&input) || query.is_empty() => {
+                    return Err(match_all_error(&input));
+                }
                 None => {
                     return Err("TypeError: field?.toLowerCase is not a function".into());
                 }
@@ -386,11 +400,31 @@ mod tests {
         );
         assert_eq!(
             search_message_text_rows(json!(""), json!([[5]])).unwrap_err(),
-            "TypeError: text.matchAll is not a function"
+            "TypeError: text.matchAll is not a function or its return value is not iterable"
+        );
+        assert_eq!(
+            search_message_text_rows(json!(""), json!([[{}]])).unwrap_err(),
+            "TypeError: text.matchAll is not a function or its return value is not iterable"
+        );
+        assert_eq!(
+            search_message_text_rows(json!("report"), json!([[null]])).unwrap_err(),
+            "TypeError: Cannot read properties of null (reading 'matchAll')"
+        );
+        assert_eq!(
+            search_message_text_rows(json!("report"), json!([[{"$undefined": true}]])).unwrap_err(),
+            "TypeError: Cannot read properties of undefined (reading 'matchAll')"
         );
         assert_eq!(
             search_message_text_rows(json!("x"), json!([[5]])).unwrap_err(),
             "TypeError: field?.toLowerCase is not a function"
+        );
+        assert_eq!(
+            search_message_text_rows(json!(""), json!([[null]])).unwrap_err(),
+            "TypeError: Cannot read properties of null (reading 'matchAll')"
+        );
+        assert_eq!(
+            search_message_text_rows(json!(""), json!([[{"$undefined": true}]])).unwrap_err(),
+            "TypeError: Cannot read properties of undefined (reading 'matchAll')"
         );
     }
 

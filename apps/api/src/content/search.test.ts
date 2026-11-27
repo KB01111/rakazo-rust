@@ -304,3 +304,84 @@ it("finds text stored beside entries that are not blocks, in a bot chat and in a
     { kind: "message", groupId: "g-1", messageId: "message-2", seq: 4 },
   ]);
 });
+
+it("returns a link hit with the message text as its snippet", async () => {
+  const { prisma } = fixture(0);
+  prisma.$queryRaw.mockImplementation(async (sql: Prisma.Sql) => {
+    if (sql.text.includes('b.id AS "botId"'))
+      return [
+        {
+          id: "message-1",
+          threadId: "thread-1",
+          seq: 3,
+          blocks: [{ kind: "text", text: "https://example.test/ΟΣ'x" }],
+          botId: "bot-1",
+          botName: "Bot",
+        },
+      ];
+    return [];
+  });
+
+  // The URL lowercases to a final sigma, while the whole text keeps a medial sigma, so only the
+  // link matches and the row still asks the caller for its serialized check.
+  const hits = await querySpaceSearch(prisma as never, actor, "ς");
+
+  expect(hits).toEqual([
+    {
+      kind: "link",
+      botId: "bot-1",
+      botName: "Bot",
+      title: "https://example.test/ΟΣ",
+      snippet: "https://example.test/ΟΣ'x",
+      messageId: "message-1",
+      seq: 3,
+      url: "https://example.test/ΟΣ",
+    },
+  ]);
+});
+
+it("adds the serialized fallback after a non-text block matches", async () => {
+  const { prisma } = fixture(0);
+  const blocks = [
+    { kind: "text", text: "https://example.test/ΟΣ'x" },
+    { kind: "ask", text: "ς question" },
+  ];
+  prisma.$queryRaw.mockImplementation(async (sql: Prisma.Sql) => {
+    if (sql.text.includes('b.id AS "botId"'))
+      return [
+        {
+          id: "message-1",
+          threadId: "thread-1",
+          seq: 3,
+          blocks,
+          botId: "bot-1",
+          botName: "Bot",
+        },
+      ];
+    return [];
+  });
+
+  const hits = await querySpaceSearch(prisma as never, actor, "ς");
+
+  expect(hits).toEqual([
+    {
+      kind: "link",
+      botId: "bot-1",
+      botName: "Bot",
+      title: "https://example.test/ΟΣ",
+      snippet: "https://example.test/ΟΣ'x",
+      messageId: "message-1",
+      seq: 3,
+      url: "https://example.test/ΟΣ",
+    },
+    {
+      kind: "message",
+      botId: "bot-1",
+      botName: "Bot",
+      title: "Bot",
+      snippet: "ς",
+      messageId: "message-1",
+      seq: 3,
+    },
+  ]);
+});

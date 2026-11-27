@@ -34,3 +34,4 @@
 {"fn":"searchMessageTextRows","args":["back\\slash",[]]}
 {"fn":"searchMessageTextRows","args":["TestTok",[]]}
 {"fn":"searchMessageTextRows","args":["report",[["the quarterly report"]]]}
+{"fn":"searchMessageTextRows","args":["ς",[]]}

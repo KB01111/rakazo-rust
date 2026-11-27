@@ -9,33 +9,33 @@
   "results": [
     {
       "rows": 0,
-      "typescriptNsPerCall": 98.00501262302876,
-      "typedNsPerCall": 2169.2325490593043,
-      "speedup": 0.045179578678887604
+      "typescriptNsPerCall": 98.56042924952307,
+      "typedNsPerCall": 2153.31697094959,
+      "speedup": 0.04577144497498618
     },
     {
       "rows": 1,
-      "typescriptNsPerCall": 776.0546547603038,
-      "typedNsPerCall": 3561.1675608945393,
-      "speedup": 0.2179214096191993
+      "typescriptNsPerCall": 852.2938021318674,
+      "typedNsPerCall": 3517.8021153350014,
+      "speedup": 0.24228020058788988
     },
     {
       "rows": 20,
-      "typescriptNsPerCall": 24633.399014778355,
-      "typedNsPerCall": 29205.723184738046,
-      "speedup": 0.8434442406702999
+      "typescriptNsPerCall": 22267.12186433134,
+      "typedNsPerCall": 37580.59103431001,
+      "speedup": 0.5925165424887036
     },
     {
       "rows": 100,
-      "typescriptNsPerCall": 124009.9999999999,
-      "typedNsPerCall": 154501.7489711932,
-      "speedup": 0.8026446355835202
+      "typescriptNsPerCall": 106320.3401842665,
+      "typedNsPerCall": 136495.99636032776,
+      "speedup": 0.7789264375461804
     },
     {
       "rows": 200,
-      "typescriptNsPerCall": 247535.25535420203,
-      "typedNsPerCall": 338749.6613995485,
-      "speedup": 0.7307321115289296
+      "typescriptNsPerCall": 247918.81188118827,
+      "typedNsPerCall": 313381.41962421703,
+      "speedup": 0.7911088416743836
     }
   ]
 }

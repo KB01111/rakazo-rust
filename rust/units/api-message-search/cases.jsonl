@@ -248,6 +248,7 @@
 {"fn":"searchMessageTextRows","args":["back\\slash",[]],"ok":[]}
 {"fn":"searchMessageTextRows","args":["TestTok",[]],"ok":[]}
 {"fn":"searchMessageTextRows","args":["report",[["the quarterly report"]]],"ok":[{"candidates":[{"kind":"message","snippet":"the quarterly report"}],"needsSerializedFallback":false}]}
+{"fn":"searchMessageTextRows","args":["ς",[]],"ok":[]}
 {"fn":"searchMessageTextRows","args":["",[]],"ok":[]}
 {"fn":"searchMessageTextRows","args":["",[["Hello https://example.test"]]],"ok":[{"candidates":[],"needsSerializedFallback":true}]}
 {"fn":"searchMessageTextRows","args":["hello",[[],[]]],"ok":[{"candidates":[],"needsSerializedFallback":true},{"candidates":[],"needsSerializedFallback":true}]}
@@ -291,3 +292,12 @@
 {"fn":"searchMessageTextRows","args":["",[5]],"error":"texts is not iterable"}
 {"fn":"searchMessageTextRows","args":["x",[["a",5]]],"error":"field?.toLowerCase is not a function"}
 {"fn":"searchMessageTextRows","args":["x","ab"],"error":"rows.map is not a function"}
+{"fn":"searchMessageTextRows","args":["report",[[null]]],"error":"Cannot read properties of null (reading 'matchAll')"}
+{"fn":"searchMessageTextRows","args":["report",[[{"$undefined":true}]]],"error":"Cannot read properties of undefined (reading 'matchAll')"}
+{"fn":"searchMessageTextRows","args":["",[[5]]],"error":"text.matchAll is not a function or its return value is not iterable"}
+{"fn":"searchMessageTextRows","args":["",[[{}]]],"error":"text.matchAll is not a function or its return value is not iterable"}
+{"fn":"searchMessageTextRows","args":["",[[null]]],"error":"Cannot read properties of null (reading 'matchAll')"}
+{"fn":"searchMessageTextRows","args":["",[[{"$undefined":true}]]],"error":"Cannot read properties of undefined (reading 'matchAll')"}
+{"fn":"searchMessageTextRows","args":["report",[[5]]],"error":"field?.toLowerCase is not a function"}
+{"fn":"searchMessageTextRows","args":["report",[[{}]]],"error":"field?.toLowerCase is not a function"}
+{"fn":"searchMessageTextRows","args":["report",[[[]]]],"error":"field?.toLowerCase is not a function"}
