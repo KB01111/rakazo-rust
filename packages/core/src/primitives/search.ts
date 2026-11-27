@@ -124,6 +124,43 @@ export function snippetAroundMatch(text: string, query: string, maxLen = 120): s
   return `${prefix}${text.slice(start, end)}${suffix}`;
 }
 
+export type MessageSearchCandidate =
+  | { kind: "message"; snippet: string }
+  | { kind: "link"; url: string; snippet: string };
+
+export type MessageSearchRowResult = {
+  candidates: MessageSearchCandidate[];
+  needsSerializedFallback: boolean;
+};
+
+/**
+ * Project the decrypted text blocks of one message row into search candidates.
+ *
+ * The caller keeps the database, encryption, and hit construction. This function only repeats the
+ * in-memory match and link extraction the message page loop already did, once per row.
+ */
+export function searchMessageTextRows(
+  query: string,
+  rows: readonly (readonly string[])[],
+): MessageSearchRowResult[] {
+  return rows.map((texts) => {
+    const candidates: MessageSearchCandidate[] = [];
+    let messageHit = false;
+    for (const text of texts) {
+      if (matchesSearchQuery(query, text)) {
+        candidates.push({ kind: "message", snippet: snippetAroundMatch(text, query) });
+        messageHit = true;
+      }
+      for (const url of extractLinksFromText(text)) {
+        if (matchesSearchQuery(query, url)) {
+          candidates.push({ kind: "link", url, snippet: snippetAroundMatch(text, query) });
+        }
+      }
+    }
+    return { candidates, needsSerializedFallback: !messageHit };
+  });
+}
+
 export type SearchThreadTarget =
   | { botId: string; groupId?: undefined }
   | { groupId: string; botId?: undefined };

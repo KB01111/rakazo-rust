@@ -17,8 +17,8 @@ Port the per-message text-search projection used by `querySpaceSearch` into a Ru
 
 ## Files
 
-- Create `apps/api/src/content/search-message-rows.ts`
-- Create `apps/api/src/content/search-message-rows.test.ts`
+- Modify `packages/core/src/primitives/search.ts` (the projection lives with the search primitives)
+- Create `packages/core/src/primitives/search-message-rows.test.ts`
 - Modify `apps/api/src/content/search.ts`
 - Create `rust/units/api-message-search/` via `rust-anything bridge`
 - Create `rust/units/api-message-search/bench/typed-wire-differential.mjs`
@@ -27,7 +27,7 @@ Port the per-message text-search projection used by `querySpaceSearch` into a Ru
 
 ## Task 1: TypeScript extraction and caller refactor
 
-Add:
+Add to `packages/core/src/primitives/search.ts`, where the search primitives already live, so the API can import it through `@rakazo/core`:
 
 ```ts
 export type MessageSearchCandidate =
@@ -64,7 +64,7 @@ Refactor only the message-page loop in `apps/api/src/content/search.ts:401-415`:
 5. If `needsSerializedFallback`, run the existing `matchesSearchQuery(query, JSON.stringify(blocks))` check and push the existing fallback message hit.
 6. Remove `pushMessageHits` if it has no other caller.
 
-Tests in `search-message-rows.test.ts` must cover:
+Tests in `packages/core/src/primitives/search-message-rows.test.ts` must cover:
 
 - empty query and empty rows
 - ordered duplicate rows and duplicate text blocks
@@ -79,21 +79,22 @@ Tests in `search-message-rows.test.ts` must cover:
 Commands:
 
 ```sh
-rtk pnpm exec vitest run apps/api/src/content/search-message-rows.test.ts apps/api/src/content/search.test.ts
+rtk pnpm exec vitest run packages/core/src/primitives/search-message-rows.test.ts apps/api/src/content/search.test.ts
+rtk pnpm --filter @rakazo/core check
 rtk pnpm --filter @rakazo/api check
-rtk pnpm exec biome check --write apps/api/src/content/search-message-rows.ts apps/api/src/content/search-message-rows.test.ts apps/api/src/content/search.ts
+rtk pnpm exec biome check --write packages/core/src/primitives/search.ts packages/core/src/primitives/search-message-rows.test.ts apps/api/src/content/search.ts
 ```
 
 ## Task 2: Bridge and record
 
 ```sh
-rtk rust-anything bridge <repo-root> apps/api/src/content/search-message-rows.ts --kind wasm --out <repo-root>/rust/units/api-message-search --name api-message-search-rs
+rtk rust-anything bridge <repo-root> packages/core/src/primitives/search.ts --kind wasm --out <repo-root>/rust/units/api-message-search --name api-message-search-rs --keep extractLinksFromText --keep matchesSearchQuery --keep escapeSearchWildcards --keep escapeJsonSearchWildcards --keep originalLowercaseOffset --keep snippetAroundMatch --keep searchHitThreadTarget --keep searchHitListKey --keep dedupeSearchHits
 ```
 
-Set `root` to `../../..`. Add explicit inputs for the edge corpus above. Record direct module tests and caller tests:
+Set `root` to `../../..`. The unit exports only `searchMessageTextRows`; the other functions are recorded under `js_only` and stay in TypeScript. Add explicit inputs for the edge corpus above. Record core unit tests and API caller tests:
 
 ```sh
-rtk node <repo-root>/node_modules/vitest/vitest.mjs run apps/api/src/content/search-message-rows.test.ts apps/api/src/content/search.test.ts
+rtk node <repo-root>/node_modules/vitest/vitest.mjs run packages/core/src/primitives/search-message-rows.test.ts apps/api/src/content/search.test.ts
 ```
 
 Use the absolute Vitest and tsx loader because the bridge runs from a scratch directory. Keep the recorded test-derived corpus; do not replace it with only explicit inputs. Document the combined-input workflow in `rust/HANDOFF.md`.
@@ -175,11 +176,11 @@ The typed export is outside `record`/`diff`/`gate`; its separate differential te
 
 Status: complete. Crate `rust/units/api-message-search` stays disabled and `apps/api` packaging is unchanged.
 
-- Task 1: `apps/api/src/content/search-message-rows.ts` and its 24 tests added; the message-page loop now calls the projection once per page. Two caller-level tests in `search.test.ts` assert a full link hit and the serialized fallback hit after candidates. Focused Vitest 42/42 passed; API typecheck passed.
-- Task 2: `root` set to `../../..`; 303 recorded cases (214 generated plus traps, 37 test-derived, 52 explicit), 17 of them errors, all match. `test-inputs.jsonl`, `inputs.jsonl` and `record-inputs.jsonl` are kept; the combined-input workflow is in `rust/HANDOFF.md`.
-- Task 3: `src/search.rs` operates on UTF-16 units; `src/port.rs` is the JSON oracle. Malformed non-text values reproduce the TypeScript messages exactly, including `[[null]]` and `[[{"$undefined":true}]]` (`matchAll` property access) and empty queries with `[[5]]` or `[[{}]]` (`text.matchAll is not a function or its return value is not iterable`). `diff` 303/303, `gate` passed all 15 checks, fresh MCP fuzz 1,160/1,160 with seed `56239751`.
-- Task 4: `typed_wire` and the hand-owned `typed.cjs` added; `bench/typed-wire-differential.mjs` matches 83 corpus cases, rejects truncated input and unpaired surrogates, and records complete-path speedups of 0.05x (0 rows), 0.24x (1), 0.59x (20), 0.78x (100) and 0.79x (200) in `report/typed-wire-differential.json`. The recorded-call benchmark is about 12x slower.
-- Task 5: focused Vitest 42/42, API typecheck, `pnpm checks` 159/159, `git diff --check` clean.
-- Import boundary: importing `@rakazo/core` makes the crate gate fail only the size check at 836 lines of Rust for 29 lines of TypeScript/JavaScript (28.8x). The unit imports the primitive module by path so the gate counts the 527 primitive lines it replaces and passes at 1.6x; that deliberate relative import is allowlisted and explained in `rust/HANDOFF.md`.
+- Task 1: `searchMessageTextRows` and its types added to `packages/core/src/primitives/search.ts`; its 24 tests live in `packages/core/src/primitives/search-message-rows.test.ts`. The API imports it through `@rakazo/core`, and the message-page loop calls it once per page. Two caller-level tests in `apps/api/src/content/search.test.ts` assert a full link hit and the serialized fallback hit after candidates. Focused Vitest 42/42 passed; core and API typechecks passed.
+- Task 2: `root` set to `../../..`; the bridge unit is `packages/core/src/primitives/search.ts` and only `searchMessageTextRows` is ported; the other exports are `js_only`. 315 recorded cases (226 generated plus traps, 37 test-derived, 52 explicit), 17 of them errors, all match. `test-inputs.jsonl`, `inputs.jsonl` and `record-inputs.jsonl` are kept; the combined-input workflow is in `rust/HANDOFF.md`.
+- Task 3: `src/search.rs` operates on UTF-16 units; `src/port.rs` is the JSON oracle. Malformed non-text values reproduce the TypeScript messages exactly, including `[[null]]` and `[[{"$undefined":true}]]` (`matchAll` property access) and empty queries with `[[5]]` or `[[{}]]` (`text.matchAll is not a function or its return value is not iterable`). `diff` 315/315, `gate` passed all 15 checks, fresh MCP fuzz 1,161/1,161 with seed `664917055`.
+- Task 4: `typed_wire` and the hand-owned `typed.cjs` added; `bench/typed-wire-differential.mjs` matches 83 corpus cases, rejects truncated input and unpaired surrogates, and records complete-path speedups of 0.06x (0 rows), 0.19x (1), 0.77x (20), 0.72x (100) and 0.80x (200) in `report/typed-wire-differential.json`. The recorded-call benchmark is about 12x slower.
+- Task 5: focused Vitest 42/42, core and API typechecks, `pnpm checks` 159/159, `git diff --check` clean.
+- Boundary: the gate sees the core search source and its markdown import, 836 lines of Rust for 522 lines of TypeScript/JavaScript (1.6x). The API import goes through `@rakazo/core`; there is no cross-package relative import and no allowlist entry.
 - Concern: the typed path is still slower than TypeScript at 200 rows, so the crate must not be enabled. The API has no Wasm packaging or loader; adding one is a separate reviewed change.
-- Review follow-up: commit `f5ee4c893` was reviewed; this record reflects the malformed-input parity fixes, the caller-level coverage and the documented import-boundary measurement added afterwards.
+- Review follow-up: the first review fixed malformed-input parity and caller coverage; a scoped re-review rejected the relative-import workaround, and this record reflects moving the unit into core and removing the allowlist entry.

@@ -1,7 +1,7 @@
 {
-  "unit": "apps/api/src/content/search-message-rows.ts",
+  "unit": "packages/core/src/primitives/search.ts",
   "files": 1,
-  "fingerprint": "021ec9ff87444705",
-  "cases": 303,
-  "cases_hash": "5d452a44b44cc3fe"
+  "fingerprint": "943d51b199585ab3",
+  "cases": 315,
+  "cases_hash": "eb742970a14e6111"
 }

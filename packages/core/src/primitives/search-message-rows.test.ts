@@ -1,7 +1,7 @@
 import { expectLinearTime } from "@rakazo/contracts/test-timing";
 import { describe, expect, it } from "vitest";
-import type { MessageSearchRowResult } from "./search-message-rows.js";
-import { searchMessageTextRows } from "./search-message-rows.js";
+import type { MessageSearchRowResult } from "./search.js";
+import { searchMessageTextRows } from "./search.js";
 
 function linkUrls(results: MessageSearchRowResult): string[] {
   return results.candidates.flatMap((candidate) =>

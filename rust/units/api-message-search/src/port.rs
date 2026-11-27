@@ -1,4 +1,4 @@
-//! The Rust port of `apps/api/src/content/search-message-rows.ts`.
+//! The Rust port of `packages/core/src/primitives/search.ts`.
 //!
 //! The projection only matches already-decrypted text and builds candidates. Database reads,
 //! authorization, decryption and `SearchHit` construction stay in TypeScript. JavaScript strings
@@ -107,7 +107,7 @@ fn candidate_value(candidate: search::Candidate) -> Value {
     Value::Object(object)
 }
 
-/// Port of `searchMessageTextRows` (`apps/api/src/content/search-message-rows.ts`).
+/// Port of `searchMessageTextRows` (`packages/core/src/primitives/search.ts`).
 ///
 /// Types are checked in the order the TypeScript runs: `rows.map`, then per text
 /// `query.trim().toLowerCase()`, the field lowercase and `extractLinksFromText`.

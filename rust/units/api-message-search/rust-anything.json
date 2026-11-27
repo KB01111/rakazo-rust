@@ -1,15 +1,15 @@
 {
   "schema": "rust-anything/bridge@1",
   "root": "../../..",
-  "unit": "apps/api/src/content/search-message-rows.ts",
+  "unit": "packages/core/src/primitives/search.ts",
   "language": "ts",
   "kind": "wasm",
   "crate_name": "api-message-search-rs",
   "exports": [
     {
       "name": "searchMessageTextRows",
-      "file": "apps/api/src/content/search-message-rows.ts",
-      "line": 18,
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 142,
       "params": [
         {
           "name": "query",
@@ -32,5 +32,60 @@
     }
   ],
   "classes": [],
-  "js_only": []
+  "js_only": [
+    {
+      "name": "extractLinksFromText",
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 60,
+      "reason": "kept: only searchMessageTextRows is ported"
+    },
+    {
+      "name": "matchesSearchQuery",
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 64,
+      "reason": "kept: only searchMessageTextRows is ported"
+    },
+    {
+      "name": "escapeSearchWildcards",
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 79,
+      "reason": "kept: only searchMessageTextRows is ported"
+    },
+    {
+      "name": "escapeJsonSearchWildcards",
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 84,
+      "reason": "kept: only searchMessageTextRows is ported"
+    },
+    {
+      "name": "originalLowercaseOffset",
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 99,
+      "reason": "kept: only searchMessageTextRows is ported"
+    },
+    {
+      "name": "snippetAroundMatch",
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 114,
+      "reason": "kept: only searchMessageTextRows is ported"
+    },
+    {
+      "name": "searchHitThreadTarget",
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 168,
+      "reason": "kept: only searchMessageTextRows is ported"
+    },
+    {
+      "name": "searchHitListKey",
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 182,
+      "reason": "kept: only searchMessageTextRows is ported"
+    },
+    {
+      "name": "dedupeSearchHits",
+      "file": "packages/core/src/primitives/search.ts",
+      "line": 193,
+      "reason": "kept: only searchMessageTextRows is ported"
+    }
+  ]
 }

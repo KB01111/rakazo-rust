@@ -1,4 +1,4 @@
-//! JS bindings for `apps/api/src/content/search-message-rows.ts`: generated from the signatures in `port.rs` by rust-anything.
+//! JS bindings for `packages/core/src/primitives/search.ts`: generated from the signatures in `port.rs` by rust-anything.
 //! Regenerate with `rust-anything refresh` after changing them.
 
 use wasm_bindgen::prelude::*;

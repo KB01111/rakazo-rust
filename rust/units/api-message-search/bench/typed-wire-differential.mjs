@@ -1,7 +1,7 @@
 // Differential and benchmark for the typed binary export.
 //
 // The typed export is outside `record`/`diff`/`gate`, so this script is its proof. It compares
-// the typed path with `apps/api/src/content/search-message-rows.ts` over the explicit edge corpus
+// the typed path with `packages/core/src/primitives/search.ts` over the explicit edge corpus
 // in `inputs.jsonl` and over generated rows, then times the complete typed path (encoding the
 // page, the wasm call and decoding the result) against the TypeScript call at 0, 1, 20, 100 and
 // 200 rows.
@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { isDeepStrictEqual } from "node:util";
 
 const { searchMessageTextRows } = await import(
-  new URL("../../../../apps/api/src/content/search-message-rows.ts", import.meta.url).href
+  new URL("../../../../packages/core/src/primitives/search.ts", import.meta.url).href
 );
 const { searchMessageTextRowsTyped } = createRequire(import.meta.url)("../typed.cjs");
 

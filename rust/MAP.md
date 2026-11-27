@@ -42,7 +42,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 | `packages/contracts/src/text/` | gate passed; performance-held (2026-11-27) | 1,323/1,323 recorded and 2,184/2,184 fresh cases match. Overall 0.16x across wasm; `httpUrl` stays TypeScript-only; not enabled. Revisit with callers. |
 | `previewMessageText` plain-preview aggregate | gate passed; performance-held (2026-11-27) | 1,038/1,038 recorded and 1,410/1,410 fresh cases match. `plainTextFromMarkdown` is 1.79x faster, but `previewMessageText` is 0.23x across wasm; not enabled. Next port must batch or include callers. |
 | `normalizeBotMessages` preview batch | gate passed; performance-held (2026-11-27) | 1,038/1,038 recorded and 1,410/1,410 fresh cases match through the compact bridge DTO. Caller-level speedup is 1.33x at 1 message, 1.03x at 6, 0.84x at 20 and 0.65x at 100; not enabled. |
-| API message-search projection (`apps/api/src/content/`) | gate passed; performance-held (2026-11-27) | 303/303 recorded and 1,160/1,160 fresh cases match, seed `56239751`. The typed binary page call is 0.05x at 0 rows, 0.24x at 1, 0.59x at 20, 0.78x at 100 and 0.79x at 200. Not enabled; no API Wasm packaging change. |
+| API message-search projection (`packages/core/src/primitives/search.ts`) | gate passed; performance-held (2026-11-27) | 315/315 recorded and 1,161/1,161 fresh cases match, seed `664917055`. The typed binary page call is 0.06x at 0 rows, 0.19x at 1, 0.77x at 20, 0.72x at 100 and 0.80x at 200. Not enabled; no API Wasm packaging change. |
 | `packages/logging/src/bounded-event.ts` | open | Analyzer start-here. |
 | `packages/i18n/src/cron.ts` | open | Timezone and scheduling traps require recorded cases. |
 | `packages/i18n/src/meeting.ts` | open | Locale and formatting parity. |
@@ -144,14 +144,14 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 ## API message-search checkpoint
 
-- Crate: `rust/units/api-message-search`; unit `apps/api/src/content/search-message-rows.ts`.
-- Boundary: the Rust oracle receives only already-decrypted text rows and returns message/link candidates plus `needsSerializedFallback`; PostgreSQL, RLS, authorization, decryption, deduplication and `SearchHit` construction stay in TypeScript.
-- Recorded parity: 303/303, including 37 test-derived calls from the focused suite and 52 explicit edge inputs (Unicode case folds, links, snippet boundaries, batch sizes 0/1/20/100/200, malformed arguments and non-text values); 17 recorded error cases.
-- Fresh differential parity: 1,160/1,160, seed `56239751`.
+- Crate: `rust/units/api-message-search`; unit `packages/core/src/primitives/search.ts`.
+- Boundary: `searchMessageTextRows` lives with the core search primitives and the API imports it through `@rakazo/core`; the Rust oracle receives only already-decrypted text rows and returns message/link candidates plus `needsSerializedFallback`. PostgreSQL, RLS, authorization, decryption, deduplication and `SearchHit` construction stay in TypeScript.
+- Recorded parity: 315/315, including 37 test-derived calls from the focused suite and 52 explicit edge inputs (Unicode case folds, links, snippet boundaries, batch sizes 0/1/20/100/200, malformed arguments and non-text values); 17 recorded error cases.
+- Fresh differential parity: 1,161/1,161, seed `664917055`.
 - Caller coverage: the link hit and the serialized fallback hit are asserted as full `SearchHit` objects and order in `apps/api/src/content/search.test.ts`; focused TypeScript tests are 42/42.
-- Import boundary: with `@rakazo/core` the crate gate fails only the size check at 836 lines of Rust for 29 lines of TypeScript/JavaScript (28.8x). The unit imports the primitive module by path, which makes the gate count the 527 primitive lines it replaces (1.6x); the deliberate relative import is allowlisted and explained in `HANDOFF.md`.
+- Gate source count: the gate sees the core search source and its markdown import, 522 lines of TypeScript/JavaScript (1.6x), because the bridge unit is `packages/core/src/primitives/search.ts`; no relative-import allowlist entry is needed.
 - Gate: passed all 15 checks; 13 tracked Rust tests with 32 assertions.
-- Typed binary path: `bench/typed-wire-differential.mjs` compares 83 valid corpus cases and rejects truncated input and unpaired surrogates. Complete-path speedup (encoding, wasm call and decoding included) is 0.05x at 0 rows, 0.24x at 1, 0.59x at 20, 0.78x at 100 and 0.79x at 200; the JSON oracle is about 12x slower per call. Evidence: `rust/units/api-message-search/report/typed-wire-differential.json`.
+- Typed binary path: `bench/typed-wire-differential.mjs` compares 83 valid corpus cases and rejects truncated input and unpaired surrogates. Complete-path speedup (encoding, wasm call and decoding included) is 0.06x at 0 rows, 0.19x at 1, 0.77x at 20, 0.72x at 100 and 0.80x at 200; the JSON oracle is about 12x slower per call. Evidence: `rust/units/api-message-search/report/typed-wire-differential.json`.
 - Focused TypeScript tests: 42/42 passed; API typecheck passed; repository checks 159/159 passed; `git diff --check` clean.
 - Activation: none. There is no API Wasm packaging change in this unit, so the crate has no production import and the TypeScript caller remains authoritative.
 

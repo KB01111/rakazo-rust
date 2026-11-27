@@ -212,6 +212,18 @@
 {"fn":"searchMessageTextRows","args":["aⅠb Ⅻ",[]],"ok":[]}
 {"fn":"searchMessageTextRows","args":["a𐐀b 𝐀bc",[]],"ok":[]}
 {"fn":"searchMessageTextRows","args":["कि ٣٤",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["Iı İi",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["K K k",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["ſ s S",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["x‍y 👨‍👩‍👧",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["a b c　d",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["١٢٣ ٤٥",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["𝟘𝟙 ²³",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["snake_case foo-bar o'neil",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["ǅungla Ǆ",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["one\r\ntwo threefour",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["café café",[]],"ok":[]}
+{"fn":"searchMessageTextRows","args":["ΣΑΣ σας ς",[]],"ok":[]}
 {"fn":"searchMessageTextRows","args":["",[]],"ok":[]}
 {"fn":"searchMessageTextRows","args":["",[["Hello https://example.test"]]],"ok":[{"candidates":[],"needsSerializedFallback":true}]}
 {"fn":"searchMessageTextRows","args":["hello",[]],"ok":[]}

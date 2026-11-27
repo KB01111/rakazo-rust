@@ -1,6 +1,6 @@
 //! The text-search projection, on JavaScript UTF-16 code units.
 //!
-//! `apps/api/src/content/search-message-rows.ts` runs three JavaScript primitives:
+//! `packages/core/src/primitives/search.ts` runs three JavaScript primitives:
 //! `matchesSearchQuery`, `snippetAroundMatch` and `extractLinksFromText`. All of them index
 //! UTF-16 code units, so this module never uses Rust byte lengths. Lowercasing is Unicode
 //! whole-string lowercasing, with final sigma decided across each well-formed segment.

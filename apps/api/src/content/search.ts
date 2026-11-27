@@ -5,6 +5,7 @@ import {
   escapeJsonSearchWildcards,
   escapeSearchWildcards,
   matchesSearchQuery,
+  searchMessageTextRows,
   snippetAroundMatch,
 } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
@@ -16,7 +17,6 @@ import {
   storedMessageBlocks,
   UNINDEXED_MESSAGE,
 } from "@rakazo/db";
-import { searchMessageTextRows } from "./search-message-rows.js";
 
 const SEARCH_LIMIT = 25;
 /** Cap name matches so content hits (messages/files/links/routines) keep most of the budget. */
