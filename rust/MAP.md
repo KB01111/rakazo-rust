@@ -57,7 +57,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 | Content crypto and key wrapping | open | Golden vectors and tamper cases. |
 | Secret store and wrapped environment values | open | Preserve legacy and current formats. |
 | Screen capabilities and user-device credentials | open | Exact AAD, nonce, and token rules. |
-| Archives and account import/export | open | Cross-compatible Node/Rust ZIP and path rules. |
+| Archives and account import/export | kept (2026-11-27) | NO-GO as one crate. Conditional GO only for a narrow N-API account-ZIP container after error-identity, bidirectional corpus, equality policy, and caller benchmark gates; all orchestration and path policy stay TypeScript. See `research/account-zip.md`. |
 | RLS, repositories, and PostgreSQL 16/18 | open | Whole-transaction ownership and runtime-role checks. |
 
 ### Wave 3: Server foundations

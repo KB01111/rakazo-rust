@@ -159,3 +159,13 @@ Context: Existing screenshots are documentary and do not enforce visual parity.
 Decision: Add tracked screenshot baselines for critical web, desktop, and mobile flows using synthetic data only.
 
 Consequences: Screenshot fixtures contain no production or personal data and are paired with behavior/accessibility checks.
+
+## ADR-017: Do not port JSON-erased runtime semantics as proof-only units
+
+Status: accepted (2026-11-27)
+
+Context: `bounded-event.ts` depends on arbitrary JavaScript serialization hooks, `model-errors.ts` depends on `Error` identity and the clock, and supervisor readiness depends on live HTTP and Docker objects. rust-anything's JSON capture erases those semantics, and none is a hot path.
+
+Decision: Keep these units in TypeScript. A proof-only crate is not progress when the production boundary cannot preserve the contract or the unit cannot meet ADR-015.
+
+Consequences: Revisit only with a serialized boundary whose semantics are explicitly accepted, or when the whole subsystem moves natively in a later wave.
