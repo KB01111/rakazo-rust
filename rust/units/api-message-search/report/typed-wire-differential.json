@@ -1,0 +1,41 @@
+{
+  "command": "node --import=tsx rust/units/api-message-search/bench/typed-wire-differential.mjs",
+  "method": "Four alternating 150 ms rounds per side after warmup; the typed side includes UTF-16 encoding, the wasm call and decoding. The corpus is every valid explicit edge case plus Unicode, link and snippet-boundary rows.",
+  "corpusCases": 83,
+  "rejections": {
+    "truncation": "TypeError: typed input ended early",
+    "loneSurrogate": "TypeError: typed input has an unpaired surrogate"
+  },
+  "results": [
+    {
+      "rows": 0,
+      "typescriptNsPerCall": 98.00501262302876,
+      "typedNsPerCall": 2169.2325490593043,
+      "speedup": 0.045179578678887604
+    },
+    {
+      "rows": 1,
+      "typescriptNsPerCall": 776.0546547603038,
+      "typedNsPerCall": 3561.1675608945393,
+      "speedup": 0.2179214096191993
+    },
+    {
+      "rows": 20,
+      "typescriptNsPerCall": 24633.399014778355,
+      "typedNsPerCall": 29205.723184738046,
+      "speedup": 0.8434442406702999
+    },
+    {
+      "rows": 100,
+      "typescriptNsPerCall": 124009.9999999999,
+      "typedNsPerCall": 154501.7489711932,
+      "speedup": 0.8026446355835202
+    },
+    {
+      "rows": 200,
+      "typescriptNsPerCall": 247535.25535420203,
+      "typedNsPerCall": 338749.6613995485,
+      "speedup": 0.7307321115289296
+    }
+  ]
+}

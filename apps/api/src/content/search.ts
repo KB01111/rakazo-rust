@@ -1,10 +1,9 @@
-import type { Actor, MessageBlock, SearchHit } from "@rakazo/contracts";
+import type { Actor, SearchHit } from "@rakazo/contracts";
 import { GROUP_MEMBER_MIN } from "@rakazo/contracts";
 import {
   displayName,
   escapeJsonSearchWildcards,
   escapeSearchWildcards,
-  extractLinksFromText,
   matchesSearchQuery,
   snippetAroundMatch,
 } from "@rakazo/core";
@@ -17,6 +16,7 @@ import {
   storedMessageBlocks,
   UNINDEXED_MESSAGE,
 } from "@rakazo/db";
+import { searchMessageTextRows } from "./search-message-rows.js";
 
 const SEARCH_LIMIT = 25;
 /** Cap name matches so content hits (messages/files/links/routines) keep most of the budget. */
@@ -400,80 +400,64 @@ export async function querySpaceSearch(
   ];
   for (const scope of scopes) {
     for await (const rows of messagePages(prisma, match, scope, signal)) {
-      for (const row of rows) {
-        pushMessageHits(storedMessageBlocks(row), {
-          botId: row.botId,
-          botName: row.botName,
-          groupId: row.groupId,
-          groupName: row.groupName,
-          messageId: row.id,
-          seq: row.seq,
-          query,
-          push: (hit) => pushInto(contentHits, hit, contentBudget),
-        });
+      const blocksByRow = rows.map((row) => storedMessageBlocks(row));
+      const textRows = blocksByRow.map((blocks) =>
+        blocks.flatMap((block) =>
+          block.kind === "text" && typeof block.text === "string" ? [block.text] : [],
+        ),
+      );
+      const results = searchMessageTextRows(query, textRows);
+      for (let index = 0; index < rows.length; index += 1) {
+        const row = rows[index]!;
+        const blocks = blocksByRow[index]!;
+        const result = results[index]!;
+        // Discriminate on groupId (not name): empty group names must still target the group.
+        const destination = row.groupId
+          ? { groupId: row.groupId, groupName: row.groupName ?? "" }
+          : { botId: row.botId!, botName: row.botName! };
+        const title = row.groupId ? (row.groupName ?? "") : (row.botName ?? "");
+        for (const candidate of result.candidates) {
+          pushInto(
+            contentHits,
+            candidate.kind === "message"
+              ? {
+                  kind: "message",
+                  ...destination,
+                  title,
+                  snippet: candidate.snippet,
+                  messageId: row.id,
+                  seq: row.seq,
+                }
+              : {
+                  kind: "link",
+                  ...destination,
+                  title: candidate.url,
+                  snippet: candidate.snippet,
+                  messageId: row.id,
+                  seq: row.seq,
+                  url: candidate.url,
+                },
+            contentBudget,
+          );
+        }
+        if (result.needsSerializedFallback && matchesSearchQuery(query, JSON.stringify(blocks))) {
+          pushInto(
+            contentHits,
+            {
+              kind: "message",
+              ...destination,
+              title,
+              snippet: query,
+              messageId: row.id,
+              seq: row.seq,
+            },
+            contentBudget,
+          );
+        }
       }
       if (full()) return [...conversationHits, ...contentHits];
     }
   }
 
   return [...conversationHits, ...contentHits].slice(0, SEARCH_LIMIT);
-}
-
-function pushMessageHits(
-  blocks: MessageBlock[],
-  ctx: {
-    botId?: string;
-    botName?: string;
-    groupId?: string;
-    groupName?: string;
-    messageId: string;
-    seq: number;
-    query: string;
-    push: (hit: SearchHit) => void;
-  },
-) {
-  // Discriminate on groupId (not name): empty group names must still target the group.
-  const destination = ctx.groupId
-    ? { groupId: ctx.groupId, groupName: ctx.groupName ?? "" }
-    : { botId: ctx.botId!, botName: ctx.botName! };
-  const title = ctx.groupId ? (ctx.groupName ?? "") : (ctx.botName ?? "");
-  let messageHit = false;
-  for (const block of blocks) {
-    if (block.kind !== "text") continue;
-    const text = block.text;
-    if (matchesSearchQuery(ctx.query, text)) {
-      ctx.push({
-        kind: "message",
-        ...destination,
-        title,
-        snippet: snippetAroundMatch(text, ctx.query),
-        messageId: ctx.messageId,
-        seq: ctx.seq,
-      });
-      messageHit = true;
-    }
-    for (const url of extractLinksFromText(text)) {
-      if (matchesSearchQuery(ctx.query, url)) {
-        ctx.push({
-          kind: "link",
-          ...destination,
-          title: url,
-          snippet: snippetAroundMatch(text, ctx.query),
-          messageId: ctx.messageId,
-          seq: ctx.seq,
-          url,
-        });
-      }
-    }
-  }
-  if (!messageHit && matchesSearchQuery(ctx.query, JSON.stringify(blocks))) {
-    ctx.push({
-      kind: "message",
-      ...destination,
-      title,
-      snippet: ctx.query,
-      messageId: ctx.messageId,
-      seq: ctx.seq,
-    });
-  }
 }

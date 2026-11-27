@@ -1,6 +1,6 @@
 # Rust Migration Handoff
 
-Updated: 2026-11-26
+Updated: 2026-11-27
 
 ## Current state
 
@@ -11,6 +11,7 @@ Updated: 2026-11-26
 - First unit: `rust/units/contracts-text` is correctness-proven but performance-held.
 - Second unit: `rust/units/core-message-preview` is correctness-proven but performance-held.
 - Preview batch: `normalizeBotMessages` is correctness-proven through a compact bridge DTO but performance-held at production batch sizes; no renderer integration exists.
+- Third unit: `rust/units/api-message-search` is correctness-proven through a typed binary page call. Every measured caller batch is still slower than TypeScript, so the crate stays disabled and API packaging is unchanged.
 
 ## First-unit evidence
 
@@ -42,6 +43,17 @@ Updated: 2026-11-26
 - Focused TypeScript tests: 523/523 passed; core typecheck passed; repository checks 159/159 passed.
 - Activation: none. Larger batches remain slower, so do not integrate this batch into web or mobile rendering.
 
+## API message-search evidence
+
+- Unit: `apps/api/src/content/search-message-rows.ts`; the message-page loop in `apps/api/src/content/search.ts` calls it once per yielded page.
+- Recorded cases: 293/293 match, including 36 test-derived calls and 43 explicit edge inputs; 8 recorded error cases.
+- Fresh differential cases: 1,160/1,160 match, seed `541581667`.
+- `rust-anything gate`: passed all 15 checks; 13 tracked Rust tests with 27 assertions.
+- Typed binary export: `searchMessageTextRowsTyped` in `src/port.rs` under `typed_wire`, loaded by the hand-owned `typed.cjs`; it is outside `record`/`diff`/`gate`.
+- Typed differential: 83 valid corpus cases match and the malformed cases are rejected. Complete-path speedup is 0.05x at 0 rows, 0.22x at 1, 0.84x at 20, 0.80x at 100 and 0.73x at 200; evidence in `report/typed-wire-differential.json`.
+- Focused TypeScript tests: 40/40 passed; API typecheck passed; repository checks 159/159 passed.
+- Activation: none. No API Wasm packaging change; the TypeScript caller remains authoritative.
+
 ## Important implementation details
 
 - `httpUrl` is TypeScript-only. Only the five recorded contracts-text exports may be claimed as ported.
@@ -53,10 +65,14 @@ Updated: 2026-11-26
 - Node-based diff/fuzz/bench/gate commands use the repository-local tsx loader: `--node-arg=--import=file://<repo-root>/node_modules/tsx/dist/loader.mjs`.
 - `record` accepts one `--inputs` file. Concatenate `test-inputs.jsonl` with the explicit regression inputs for a recording run, then restore `test-inputs.jsonl` because `record --from-tests` rewrites that cache from the current test run.
 - The generated shadows import the originals through package exports. `scripts/checks/rust-shadow-imports.test.mjs` rejects regenerated relative cross-package imports.
+- `api-message-search` combines inputs as follows: `record --from-tests` writes `test-inputs.jsonl`; concatenate it with the explicit `inputs.jsonl` into `record-inputs.jsonl`, then run `record --inputs record-inputs.jsonl`. The last step keeps the test-derived cache intact; do not delete it.
+- The API unit reimplements `matchesSearchQuery`, `snippetAroundMatch` and `extractLinksFromText` on UTF-16 units, so `rust/units/api-message-search/src/port.rs` imports the primitive module by path. The size gate then compares the port with the primitive source it replaces. The deliberate relative import is listed in `scripts/checks/import-boundaries.allowlist.json`.
+- `typed.cjs` is hand-owned and survives `refresh`; `typed_wire` lives in user-owned `port.rs`. The typed export is not part of `record`/`diff`/`gate`; run `node --import=tsx rust/units/api-message-search/bench/typed-wire-differential.mjs` for its differential and benchmark.
+- API Wasm packaging is the blocker for a production call: `apps/api` has no Wasm build or loader, and adding one is a separate reviewed change. Until then both the JSON oracle and the typed path remain proof-only.
 
 ## Next unit
 
-Do not port another tiny leaf, single-message preview, or JSON-heavy preview batch for speed. The approved preview aggregate and its 6/20/100-message batch are correct but still slower once wasm and JSON crossing costs are included. The next unit must either use a compact binary/projection boundary or include a larger server-side caller loop where one crossing replaces substantial orchestration. Perform a read-only scope review and get user approval before bridging. Do not combine `markdown-plain.ts` and `message-quote.ts`: quote derivation needs a proven Rust CommonMark/GFM dependency and renderer-parity corpus. Keep all proof crates disabled until a caller-inclusive integration proves neutral or faster.
+The API message-search projection proves a compact binary boundary, but it is still slower than the TypeScript primitives at every measured page size. Do not port another JSON-shaped server projection or another tiny leaf for speed. The next unit needs a caller that does substantially more per crossing, or it should stay in TypeScript. Before any production call, decide whether the API should ship a Wasm module at all; that packaging change is separate from this proof crate. Keep all proof crates disabled until a caller-inclusive integration proves neutral or faster. Perform a read-only scope review and get user approval before bridging. Do not combine `markdown-plain.ts` and `message-quote.ts`: quote derivation needs a proven Rust CommonMark/GFM dependency and renderer-parity corpus.
 
 ## References
 
@@ -68,7 +84,8 @@ Do not port another tiny leaf, single-message preview, or JSON-heavy preview bat
 - First-unit plan: `docs/superpowers/plans/2026-11-26-contracts-text-rust-port.md`
 - Second-unit plan: `docs/superpowers/plans/2026-11-26-preview-message-text-rust-port.md`
 - Preview-batch plan: `docs/superpowers/plans/2026-11-26-preview-batch-rust-port.md`
+- API message-search plan: `docs/superpowers/plans/2026-11-27-api-message-search-rust-port.md`
 - Research: `rust/research/`
-- Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`
+- Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`
 
 Load the `rust-anything` skill and read `whole-app.md` before continuing.

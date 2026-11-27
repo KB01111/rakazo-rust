@@ -1,0 +1,36 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../../..",
+  "unit": "apps/api/src/content/search-message-rows.ts",
+  "language": "ts",
+  "kind": "wasm",
+  "crate_name": "api-message-search-rs",
+  "exports": [
+    {
+      "name": "searchMessageTextRows",
+      "file": "apps/api/src/content/search-message-rows.ts",
+      "line": 18,
+      "params": [
+        {
+          "name": "query",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "rows",
+          "ts_type": "readonly (readonly string[])[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "{\n  candidates: (| { kind: \"message\"; snippet: string }\n  | { kind: \"link\"; url: string; snippet: string })[];\n  needsSerializedFallback: boolean;\n}[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}
