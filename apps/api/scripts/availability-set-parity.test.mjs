@@ -158,19 +158,30 @@ async function startRust({ internal, database }) {
   };
 }
 
-function request(baseUrl, body, { raw = false } = {}) {
+/** The bytes and content type of one request; `input` uses oRPC's JSON envelope. */
+function requestPayload(spec) {
+  return spec.body === undefined ? JSON.stringify({ json: spec.input }) : spec.body;
+}
+
+function requestContentType(spec) {
+  if (spec.body !== undefined) return spec.contentType;
+  return spec.contentType ?? "application/json";
+}
+
+function request(baseUrl, spec) {
   return new Promise((resolve, reject) => {
-    const payload = raw ? body : JSON.stringify({ json: body });
+    const payload = requestPayload(spec);
+    const contentType = requestContentType(spec);
     const request = http.request(
       new URL(ROUTE, baseUrl),
       {
         method: "POST",
         agent: false,
         headers: {
-          "content-type": "application/json",
           origin: ORIGIN,
           cookie: "session_token=synthetic",
           "content-length": Buffer.byteLength(payload),
+          ...(contentType === undefined ? {} : { "content-type": contentType }),
         },
       },
       (response) => {
@@ -210,7 +221,7 @@ async function nodeHandler() {
   const { handleRpcError } = await import("../src/rpc-errors.ts");
   installLogger(createLogger({ service: "availability-set-parity", level: "off", sinks: [] }));
 
-  return async function run(prisma, actor, input) {
+  return async function run(prisma, actor, spec) {
     const osi = implement({ availability: { set: appContract.availability.set } }).$context();
     const router = osi.router({
       availability: {
@@ -222,12 +233,13 @@ async function nodeHandler() {
     const rpc = new RPCHandler(router, {
       clientInterceptors: [onError((error, { path }) => handleRpcError(error, path))],
     });
+    const contentType = requestContentType(spec);
     const { response } = await runAsTenant(actor, () =>
       rpc.handle(
         new Request(`http://127.0.0.1${ROUTE}`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ json: input }),
+          headers: contentType === undefined ? {} : { "content-type": contentType },
+          body: requestPayload(spec),
         }),
         { prefix: "/rpc", context: { actor } },
       ),
@@ -236,6 +248,96 @@ async function nodeHandler() {
       status: response.status,
       body: await response.text(),
     };
+  };
+}
+
+/**
+ * Node's real Hono app, mounted with `mountRpcRoute`, for the handler and session outage paths.
+ * A bare `RPCHandler` misses the route's `Retry-After` and Hono's plain-text session failure.
+ */
+async function nodeOutageResponses(actor) {
+  const { Hono } = await import("hono");
+  const { cors } = await import("hono/cors");
+  const { implement } = await import("@orpc/server");
+  const { appContract } = await import("@rakazo/contracts");
+  const { createLogger, installLogger } = await import("@rakazo/logging");
+  const { requestLogging } = await import("@rakazo/logging/hono");
+  const { mountRpcRoute } = await import("../src/http/rpc-route.ts");
+  const { handleHttpError } = await import("../src/rpc-errors.ts");
+  const { setAvailability } = await import("../src/spaces/name-claims.ts");
+  installLogger(createLogger({ service: "availability-set-parity", level: "off", sinks: [] }));
+
+  const outage = () =>
+    Object.assign(new Error("Can't reach database server at db:5432"), { code: "P1001" });
+  const outagePrisma = { $transaction: async () => Promise.reject(outage()) };
+  const env = {
+    webOrigin: ORIGIN,
+    apiUrl: ORIGIN,
+    authUrl: ORIGIN,
+    nodeEnv: "test",
+    maxUploadSizeBytes: 16 * 1024 * 1024,
+    minimumClientBuilds: {},
+  };
+
+  function build({ requestSession, handler }) {
+    const osi = implement({ availability: { set: appContract.availability.set } }).$context();
+    const router = osi.router({
+      availability: {
+        set: osi.availability.set.handler(({ context, input }) => handler(context.actor, input)),
+      },
+    });
+    const app = new Hono();
+    app.onError(handleHttpError);
+    app.use(
+      "*",
+      requestLogging(createLogger({ service: "availability-set-parity", level: "off", sinks: [] })),
+    );
+    app.use(
+      "*",
+      cors({
+        origin: ORIGIN,
+        credentials: true,
+        exposeHeaders: ["x-rakazo-build", "x-voice-id"],
+      }),
+    );
+    app.use("/rpc/*", async (c, next) => {
+      await next();
+      c.header("cache-control", "no-store");
+    });
+    mountRpcRoute(app, router, requestSession, env);
+    return app;
+  }
+
+  const call = async (app) => {
+    const response = await app.request(`http://127.0.0.1${ROUTE}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ORIGIN },
+      body: JSON.stringify({
+        json: { kind: "skill", id: "id", allSpaces: false, spaceIds: ["space"] },
+      }),
+    });
+    return {
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+      retryAfter: response.headers.get("retry-after"),
+      cacheControl: response.headers.get("cache-control"),
+      body: await response.text(),
+    };
+  };
+
+  const handlerApp = build({
+    requestSession: async () => ({ actor, sessionId: "session-1" }),
+    handler: (contextActor, input) => setAvailability(outagePrisma, contextActor, input),
+  });
+  const sessionApp = build({
+    requestSession: async () => {
+      throw outage();
+    },
+    handler: () => ({ allSpaces: false, spaceIds: ["space"] }),
+  });
+  return {
+    handler: await call(handlerApp),
+    session: await call(sessionApp),
   };
 }
 
@@ -556,6 +658,22 @@ const cases = [
     }),
   },
   {
+    // Home A is not requested; the actor's space B is, so B becomes home, and duplicate ids are
+    // removed in the caller's order.
+    name: "actor-space-home",
+    actorSpace: (ids) => ids.spaces[1],
+    seed: async ({ skill }, ids) => {
+      await skill({ name: "Actor Space Home", availableIn: [ids.spaces[1]] });
+    },
+    input: (ids) => ({
+      kind: "skill",
+      id: ids.skill,
+      allSpaces: false,
+      spaceIds: [ids.spaces[2], ids.spaces[1], ids.spaces[2]],
+    }),
+    expected: (ids) => ({ allSpaces: false, spaceIds: [ids.spaces[1], ids.spaces[2]] }),
+  },
+  {
     name: "add-space",
     actorSpace: (ids) => ids.spaces[0],
     seed: async ({ install }, _ids) => {
@@ -625,7 +743,7 @@ const cases = [
     actorSpace: (ids) => ids.spaces[1],
     seed: async ({ skill }, ids) => {
       await skill({ name: "Taken Skill" });
-      await skill({ id: ids.skillB, name: "Other Skill", spaceId: ids.spaces[1] });
+      await skill({ id: ids.skillB, name: "Taken Skill", spaceId: ids.spaces[1] });
     },
     input: (ids) => ({
       kind: "skill",
@@ -639,7 +757,7 @@ const cases = [
     actorSpace: (ids) => ids.spaces[1],
     seed: async ({ skill }, ids) => {
       await skill({ name: "Taken Skill" });
-      await skill({ id: ids.skillB, name: "Other Skill", spaceId: ids.spaces[1] });
+      await skill({ id: ids.skillB, name: "Taken Skill", spaceId: ids.spaces[1] });
     },
     input: (ids) => ({
       kind: "skill",
@@ -658,6 +776,36 @@ const cases = [
         name: "TAKEN SKILL",
         spaceId: ids.spaces[1],
       });
+    },
+    input: (ids) => ({
+      kind: "skill",
+      id: ids.skillB,
+      allSpaces: false,
+      spaceIds: [ids.spaces[1], ids.spaces[0]],
+    }),
+  },
+  {
+    // ILIKE, like Prisma's insensitive mode, treats `_` as a wildcard.
+    name: "skill-name-underscore",
+    actorSpace: (ids) => ids.spaces[1],
+    seed: async ({ skill }, ids) => {
+      await skill({ name: "axb" });
+      await skill({ id: ids.skillB, name: "a_b", spaceId: ids.spaces[1] });
+    },
+    input: (ids) => ({
+      kind: "skill",
+      id: ids.skillB,
+      allSpaces: false,
+      spaceIds: [ids.spaces[1], ids.spaces[0]],
+    }),
+  },
+  {
+    // ILIKE, like Prisma's insensitive mode, treats `%` as a wildcard.
+    name: "skill-name-percent",
+    actorSpace: (ids) => ids.spaces[1],
+    seed: async ({ skill }, ids) => {
+      await skill({ name: "aZZb" });
+      await skill({ id: ids.skillB, name: "a%b", spaceId: ids.spaces[1] });
     },
     input: (ids) => ({
       kind: "skill",
@@ -692,6 +840,21 @@ const cases = [
       id: ids.serverB,
       allSpaces: false,
       spaceIds: [ids.spaces[1], ids.spaces[0]],
+    }),
+  },
+  {
+    // The same exact slug is allowed when the new availability does not overlap it.
+    name: "mcp-slug-non-overlap",
+    actorSpace: (ids) => ids.spaces[1],
+    seed: async ({ server }, ids) => {
+      await server({ slug: "docs" });
+      await server({ id: ids.serverB, slug: "docs", spaceId: ids.spaces[1] });
+    },
+    input: (ids) => ({
+      kind: "mcpServer",
+      id: ids.serverB,
+      allSpaces: false,
+      spaceIds: [ids.spaces[1], ids.spaces[2]],
     }),
   },
   {
@@ -847,6 +1010,7 @@ test("availability.set matches Node byte for byte and row for row", {
   const rust = await startRust({ internal: stub.url, database: databaseUrl });
   const runNode = await nodeHandler();
   let outageRust;
+  let authOutageRust;
 
   const stamp = `availability-set-parity-${process.pid}-${Date.now().toString(36)}`;
   const created = [];
@@ -859,6 +1023,7 @@ test("availability.set matches Node byte for byte and row for row", {
       }
     } finally {
       if (outageRust) await outageRust.close();
+      if (authOutageRust) await authOutageRust.close();
       await rust.close();
       await stub.close();
       await pool.end();
@@ -882,9 +1047,11 @@ test("availability.set matches Node byte for byte and row for row", {
       return snapshot(prisma, [ids.owner.id, ids.other.id]);
     }
 
+    const spec = testCase.request ? testCase.request(ids) : { input: testCase.input(ids) };
+
     // Node's real `setAvailability` through its real oRPC handler.
     const nodeBefore = await freshState();
-    const node = await runNode(prisma, actor, testCase.input(ids));
+    const node = await runNode(prisma, actor, spec);
     const nodeAfter = await snapshot(prisma, [ids.owner.id, ids.other.id]);
     await destroyFixture(prisma, ids);
     created.pop();
@@ -892,7 +1059,7 @@ test("availability.set matches Node byte for byte and row for row", {
     // The same fresh state for the Rust route.
     const rustBefore = await freshState();
     stub.set(actor);
-    const rustReply = await request(rust.url, testCase.input(ids));
+    const rustReply = await request(rust.url, spec);
     const rustAfter = await snapshot(prisma, [ids.owner.id, ids.other.id]);
     await destroyFixture(prisma, ids);
     created.pop();
@@ -906,6 +1073,13 @@ test("availability.set matches Node byte for byte and row for row", {
     }
     assert.deepEqual(rustAfter, nodeAfter, `${testCase.name}: affected rows`);
 
+    if (testCase.expected) {
+      assert.equal(
+        node.body,
+        JSON.stringify({ json: testCase.expected(ids) }),
+        `${testCase.name}: expected value`,
+      );
+    }
     if (caseNumber === 1) {
       assert.equal(node.status, 200, `${testCase.name}: expected success`);
     }
@@ -923,68 +1097,73 @@ test("availability.set matches Node byte for byte and row for row", {
     ["empty spaceIds", { kind: "skill", id: "id", allSpaces: false, spaceIds: [] }],
     ["non-string id", { kind: "skill", id: 5, allSpaces: false, spaceIds: ["s"] }],
   ]) {
-    const node = await runNode(validationPrisma, validationActor, input);
+    const node = await runNode(validationPrisma, validationActor, { input });
     stub.set(validationActor);
-    const rustReply = await request(rust.url, input);
+    const rustReply = await request(rust.url, { input });
     assert.equal(rustReply.status, node.status, `${label}: status`);
     assert.equal(rustReply.body, node.body, `${label}: body`);
   }
 
-  // Node's own database-outage answer for this procedure, captured through the real error path.
-  const osi = await import("@orpc/server");
-  const { appContract } = await import("@rakazo/contracts");
-  const { setAvailability } = await import("../src/spaces/name-claims.ts");
-  const { handleRpcError } = await import("../src/rpc-errors.ts");
-  const { RPCHandler } = await import("@orpc/server/fetch");
-  const outagePrisma = {
-    $transaction: async () => {
-      throw Object.assign(new Error("Can't reach database server at db:5432"), { code: "P1001" });
-    },
-  };
-  const outageInput = { kind: "skill", id: "id", allSpaces: false, spaceIds: ["space"] };
-  const breaker = osi.implement({ availability: { set: appContract.availability.set } }).$context();
-  const breakerRouter = breaker.router({
-    availability: {
-      set: breaker.availability.set.handler(({ context, input }) =>
-        setAvailability(outagePrisma, context.actor, input),
-      ),
-    },
-  });
-  const breakerRpc = new RPCHandler(breakerRouter, {
-    clientInterceptors: [osi.onError((error, { path }) => handleRpcError(error, path))],
-  });
-  const { response: outageResponse } = await breakerRpc.handle(
-    new Request(`http://127.0.0.1${ROUTE}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ json: outageInput }),
-    }),
-    { prefix: "/rpc", context: { actor: validationActor } },
-  );
-  assert.equal(outageResponse.status, 503);
-  const outageBody = await outageResponse.text();
+  // oRPC's content-type decoding, compared byte for byte with the Rust route. A missing header is
+  // JSON only when the body arrives as bytes and no client adds `text/plain`.
+  const contentTypeBody = Buffer.from(JSON.stringify({ json: outageInputForValidation() }));
+  for (const [label, spec, expectedStatus] of [
+    ["missing", { body: contentTypeBody }, 404],
+    ["mixed case", { body: contentTypeBody, contentType: "Application/JSON" }, 400],
+    ["json patch", { body: contentTypeBody, contentType: "application/json-patch+json" }, 404],
+    [
+      "json charset",
+      { body: contentTypeBody, contentType: "application/json; charset=utf-8" },
+      404,
+    ],
+  ]) {
+    const node = await runNode(validationPrisma, validationActor, spec);
+    assert.equal(node.status, expectedStatus, `content-type ${label}: Node status`);
+    stub.set(validationActor);
+    const rustReply = await request(rust.url, spec);
+    assert.equal(rustReply.status, node.status, `content-type ${label}: status`);
+    assert.equal(rustReply.body, node.body, `content-type ${label}: body`);
+  }
+
+  // Node's own handler outage, captured through the real Hono RPC route.
+  const nodeOutage = await nodeOutageResponses(validationActor);
+  assert.equal(nodeOutage.handler.status, 503);
+  assert.equal(nodeOutage.handler.contentType, "application/json");
+  assert.equal(nodeOutage.handler.cacheControl, "no-store");
+  assert.equal(nodeOutage.handler.retryAfter, "5");
   assert.equal(
-    outageBody,
+    nodeOutage.handler.body,
     '{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}',
   );
-  assert.equal(outageResponse.headers.get("retry-after"), null);
 
   stub.set(validationActor);
   outageRust = await startRust({
     internal: stub.url,
     database: "postgres://synthetic:synthetic@127.0.0.1:1/synthetic",
   });
-  const rustOutage = await request(outageRust.url, {
-    kind: "skill",
-    id: "id",
-    allSpaces: false,
-    spaceIds: ["space"],
-  });
-  assert.equal(rustOutage.status, outageResponse.status);
-  assert.equal(rustOutage.body, outageBody);
-  assert.equal(
-    rustOutage.headers["retry-after"],
-    outageResponse.headers.get("retry-after") ?? undefined,
-  );
+  const rustOutage = await request(outageRust.url, { input: outageInputForValidation() });
+  assert.equal(rustOutage.status, nodeOutage.handler.status);
+  assert.equal(rustOutage.headers["content-type"], nodeOutage.handler.contentType);
+  assert.equal(rustOutage.headers["retry-after"], nodeOutage.handler.retryAfter);
+  assert.equal(rustOutage.body, nodeOutage.handler.body);
   assert.equal(rustOutage.body.includes("postgres"), false);
+
+  // Node's session lookup fails outside oRPC, so Hono answers plain text.
+  assert.equal(nodeOutage.session.status, 503);
+  assert.equal(nodeOutage.session.contentType, "text/plain; charset=UTF-8");
+  assert.equal(nodeOutage.session.cacheControl, "no-store");
+  assert.equal(nodeOutage.session.retryAfter, "5");
+  assert.equal(nodeOutage.session.body, "Service Unavailable");
+  authOutageRust = await startRust({ internal: "http://127.0.0.1:1", database: databaseUrl });
+  const rustAuthOutage = await request(authOutageRust.url, {
+    input: outageInputForValidation(),
+  });
+  assert.equal(rustAuthOutage.status, nodeOutage.session.status);
+  assert.equal(rustAuthOutage.headers["content-type"], nodeOutage.session.contentType);
+  assert.equal(rustAuthOutage.headers["retry-after"], nodeOutage.session.retryAfter);
+  assert.equal(rustAuthOutage.body, nodeOutage.session.body);
 });
+
+function outageInputForValidation() {
+  return { kind: "skill", id: "id", allSpaces: false, spaceIds: ["space"] };
+}

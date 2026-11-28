@@ -190,10 +190,9 @@ async fn availability_items(State(state): State<AvailabilityState>, request: Req
                             rpc::INTERNAL_SERVER_ERROR_BODY.as_bytes(),
                         ),
                     },
-                    Err(error) if is_database_outage(&error) => rpc::json_response(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        rpc::SERVICE_UNAVAILABLE_BODY.as_bytes(),
-                    ),
+                    Err(error) if is_database_outage(&error) => {
+                        rpc::database_unavailable_response()
+                    }
                     // Never include SQL, the connection string, or a driver message in the answer.
                     Err(_) => rpc::json_response(
                         StatusCode::INTERNAL_SERVER_ERROR,

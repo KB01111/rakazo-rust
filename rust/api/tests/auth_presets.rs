@@ -611,7 +611,8 @@ async fn route_refusal_envelopes_match_node() {
         ),
         (
             503,
-            r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#,
+            // Node's session lookup fails outside oRPC, so Hono answers plain text.
+            "Service Unavailable",
         ),
     ] {
         let (route, _stub, _) = start_presets(StubReply::new(status, "ignored")).await;
@@ -623,8 +624,16 @@ async fn route_refusal_envelopes_match_node() {
             Some("no-store")
         );
         if status == 503 {
+            assert_eq!(
+                header_value(&response, "content-type").as_deref(),
+                Some("text/plain; charset=UTF-8")
+            );
             assert_eq!(header_value(&response, "retry-after").as_deref(), Some("5"));
         } else {
+            assert_eq!(
+                header_value(&response, "content-type").as_deref(),
+                Some("application/json")
+            );
             assert_eq!(header_value(&response, "retry-after"), None);
         }
     }
@@ -645,7 +654,11 @@ async fn route_answers_a_sidecar_outage_with_retry_after() {
     assert_eq!(response.status, 503);
     assert_eq!(
         std::str::from_utf8(&response.body).unwrap(),
-        r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#
+        "Service Unavailable"
+    );
+    assert_eq!(
+        header_value(&response, "content-type").as_deref(),
+        Some("text/plain; charset=UTF-8")
     );
     assert_eq!(header_value(&response, "retry-after").as_deref(), Some("5"));
 }

@@ -95,10 +95,12 @@ WHERE "id" = $1 AND "userId" = $2
 LIMIT 1"#;
 
 /// A same-named skill conflicts only where the new availability overlaps. The candidate's own
-/// availability is its home plus its `agent_skill_spaces` rows.
+/// availability is its home plus its `agent_skill_spaces` rows. `ILIKE` with the raw name is
+/// Prisma's `mode: "insensitive"`, so `_`, `%`, and `\` stay pattern characters exactly as Node
+/// sends them.
 const SKILL_NAME_TAKEN: &str = r#"SELECT EXISTS (
   SELECT 1 FROM "agent_skills" c
-  WHERE c."userId" = $1 AND lower(c."name") = lower($2) AND c."id" <> $3
+  WHERE c."userId" = $1 AND c."name" ILIKE $2 AND c."id" <> $3
     AND (c."allSpaces" OR $4 OR c."spaceId" = ANY($5)
          OR EXISTS (SELECT 1 FROM "agent_skill_spaces" a
                     WHERE a."skillId" = c."id" AND a."spaceId" = ANY($5)))
@@ -345,10 +347,9 @@ async fn place_response(state: &AvailabilitySetState, request: SetAvailabilityRe
         Err(SetError::ServerNameTaken) => {
             rpc::json_response(StatusCode::CONFLICT, SERVER_CONFLICT_BODY.as_bytes())
         }
-        Err(SetError::Database(error)) if is_database_outage(&error) => rpc::json_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            rpc::SERVICE_UNAVAILABLE_BODY.as_bytes(),
-        ),
+        Err(SetError::Database(error)) if is_database_outage(&error) => {
+            rpc::database_unavailable_response()
+        }
         // Never include SQL, the connection string, or a driver message.
         Err(SetError::Database(_)) => rpc::json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -361,8 +362,9 @@ async fn not_found() -> StatusCode {
     StatusCode::NOT_FOUND
 }
 
-/// Node's oRPC body decoding: only `application/json` is read, an empty body is no input, a
-/// non-object document is no input, and a JSON `null` or unparseable body is malformed.
+/// Node's oRPC body decoding: a missing `Content-Type` is JSON, a value starting with
+/// `application/json` is JSON (including `application/json-patch+json`), an empty body is no
+/// input, a non-object document is no input, and a JSON `null` or unparseable body is malformed.
 enum Decoded {
     Missing,
     Malformed,
@@ -379,10 +381,13 @@ impl Decoded {
 }
 
 fn decode_body(content_type: Option<&axum::http::HeaderValue>, body: &[u8]) -> Decoded {
-    let json = content_type
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.split(';').next().unwrap_or_default().trim())
-        .is_some_and(|essence| essence.eq_ignore_ascii_case("application/json"));
+    // oRPC treats a missing Content-Type as JSON and checks the prefix case-sensitively. Other
+    // media types become a string, FormData, or a File, none of which is an RPC envelope.
+    let json = content_type.is_none_or(|value| {
+        value
+            .to_str()
+            .is_ok_and(|value| value.starts_with("application/json"))
+    });
     if !json || body.is_empty() {
         return Decoded::Missing;
     }
@@ -1222,6 +1227,22 @@ mod tests {
         assert!(matches!(
             decode_body(Some(&with_charset), br#"{"json":{}}"#),
             Decoded::Input(_)
+        ));
+        // oRPC parses a missing Content-Type and any `application/json` prefix, and its prefix
+        // check is case-sensitive.
+        assert!(matches!(
+            decode_body(None, br#"{"json":{}}"#),
+            Decoded::Input(_)
+        ));
+        let patch = HeaderValue::from_static("application/json-patch+json");
+        assert!(matches!(
+            decode_body(Some(&patch), br#"{"json":{}}"#),
+            Decoded::Input(_)
+        ));
+        let mixed = HeaderValue::from_static("Application/JSON");
+        assert!(matches!(
+            decode_body(Some(&mixed), br#"{"json":{}}"#),
+            Decoded::Missing
         ));
     }
 

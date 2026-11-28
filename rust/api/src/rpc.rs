@@ -1,10 +1,11 @@
 //! Shared behavior of the authenticated oRPC routes.
 //!
-//! Both the source-presets route and the availability-items route answer with Node's exact
-//! envelopes, `content-type: application/json`, the global CORS policy, `cache-control: no-store`,
-//! the optional build header, and every renewed cookie the sidecar returned. A signed-in request
-//! over Node's RPC body ceiling is 413 only after the sidecar verified the session, exactly as
-//! Node's middleware and body parser run in that order.
+//! The source-presets and availability routes answer with Node's exact envelopes, the global CORS
+//! policy, `cache-control: no-store`, the optional build header, and every renewed cookie the
+//! sidecar returned. A signed-in request over Node's RPC body ceiling is 413 only after the
+//! sidecar verified the session, exactly as Node's middleware and body parser run in that order.
+//! A sidecar outage is Node's Hono plain-text 503; a database outage inside the handler is the
+//! oRPC JSON 503 with `Retry-After`, as Node's RPC route adds it after marking the outage.
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -16,11 +17,13 @@ use crate::auth::{RETRY_AFTER_SECONDS, SERVER_BUILD_HEADER, SessionOutcome, Side
 use crate::config::WebOrigin;
 
 pub const JSON: &str = "application/json";
+pub const TEXT: &str = "text/plain; charset=UTF-8";
 pub const UNAUTHORIZED_BODY: &str =
     r#"{"json":{"defined":false,"code":"UNAUTHORIZED","status":401,"message":"Unauthorized"}}"#;
 pub const ORIGIN_REFUSED_BODY: &str = r#"{"error":"Request origin is not allowed."}"#;
 pub const CLIENT_UPDATE_BODY: &str = r#"{"json":{"defined":false,"code":"CLIENT_UPDATE_REQUIRED","status":426,"message":"Update required"}}"#;
 pub const SERVICE_UNAVAILABLE_BODY: &str = r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#;
+pub const SERVICE_UNAVAILABLE_TEXT_BODY: &[u8] = b"Service Unavailable";
 pub const INTERNAL_SERVER_ERROR_BODY: &str = r#"{"json":{"defined":false,"code":"INTERNAL_SERVER_ERROR","status":500,"message":"Internal server error"}}"#;
 
 pub fn json_response(status: StatusCode, body: &[u8]) -> Response {
@@ -29,6 +32,29 @@ pub fn json_response(status: StatusCode, body: &[u8]) -> Response {
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(JSON));
+    response
+}
+
+/// Hono's `c.text` answer for a failure outside oRPC.
+pub fn text_response(status: StatusCode, body: &[u8]) -> Response {
+    let mut response = Response::new(Body::from(body.to_vec()));
+    *response.status_mut() = status;
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(TEXT));
+    response
+}
+
+/// Node's RPC route marks a database outage and then adds `Retry-After` to the oRPC 503.
+pub fn database_unavailable_response() -> Response {
+    let mut response = json_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        SERVICE_UNAVAILABLE_BODY.as_bytes(),
+    );
+    response.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from_static(RETRY_AFTER_SECONDS),
+    );
     response
 }
 
@@ -44,10 +70,12 @@ pub fn refusal(outcome: &SessionOutcome, reply: &SidecarReply) -> Response {
         SessionOutcome::ClientUpdate => {
             json_response(StatusCode::UPGRADE_REQUIRED, CLIENT_UPDATE_BODY.as_bytes())
         }
+        // Node's session lookup throws outside oRPC, so Hono's error handler answers plain text
+        // with Retry-After, not the RPC error envelope.
         SessionOutcome::Unavailable => {
-            let mut response = json_response(
+            let mut response = text_response(
                 StatusCode::SERVICE_UNAVAILABLE,
-                SERVICE_UNAVAILABLE_BODY.as_bytes(),
+                SERVICE_UNAVAILABLE_TEXT_BODY,
             );
             let retry_after = reply
                 .retry_after

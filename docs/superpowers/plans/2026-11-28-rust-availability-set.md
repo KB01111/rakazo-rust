@@ -42,7 +42,7 @@ Port the authenticated `availability.set` RPC to Rust on the same item tables as
    - `home = item.spaceId` when `allSpaces` or the requested set contains the item's home; else `actor.spaceId` when requested contains it; else the first requested.
    - result `spaceIds = [home, ...requested without home]`.
 7. Name checks before any write, under system context:
-   - skill: advisory lock `names:skill:<userId>`; every other owner skill whose lower(name) equals the target lower(name) and whose availability overlaps the new availability is CONFLICT with the skill message. A skill with the same name but no overlapping space is allowed.
+   - skill: advisory lock `names:skill:<userId>`; every other owner skill whose `ILIKE` match against the raw target name has overlapping availability is CONFLICT with the skill message. A skill with the same name but no overlapping space is allowed.
    - MCP server: advisory lock `names:mcpServer:<userId>`; exact `slug` equality, same overlap rule, server message.
    - install: check every `agent_skills` and `mcp_servers` row with `installId` and `userId` before changing the install or its parts.
 8. Writes, under system context:
@@ -51,7 +51,7 @@ Port the authenticated `availability.set` RPC to Rust on the same item tables as
    - install: the same on `capability_installs`/`capability_install_spaces`; move the install secret; then for every plugin skill and MCP server, run the same name check, update its availability to the install's placement, and move its secret.
 9. Commit and return the computed availability.
 
-Use `lower(name)` or an equivalent case-insensitive comparison matching the database's `lower`; do not rely on client-side case folding.
+Use `ILIKE` with the raw target name, matching Prisma's `mode: "insensitive"`; do not escape `_`, `%`, or `\` or rely on client-side case folding.
 
 ## Tests
 
@@ -69,7 +69,8 @@ Add `apps/api/scripts/availability-set-parity.test.mjs`:
 - Run the repository migrations.
 - Seed two users, multiple spaces, all three kinds, `allSpaces` rows, availability rows, secrets, and a plugin with child skills and servers.
 - For each case, run Node's real `setAvailability` against a fresh clone/schema and the Rust route/binary against another, then compare the returned JSON and the resulting rows in `agent_skills`, `mcp_servers`, `capability_installs`, the three availability tables, and `secrets`.
-- Cases: move home space; add a second space; switch to allSpaces; remove the home space and move to another; same availability no-op; name collision in an overlapping space; same name in a non-overlapping space; skill case-insensitive collision; MCP slug collision; plugin cascade with child name collision; secret moved to account scope and back; non-member space; invisible item; second user cannot mutate the first user's item.
+- Cases: move home space; the actor-space home branch with duplicate and reordered ids; add a second space; switch to allSpaces; remove the home space and move to another; same availability no-op; name collision in an overlapping space; the same name in a non-overlapping space; skill case-insensitive collision; `_` and `%` name patterns; MCP slug collision and an exact slug in a non-overlapping space; plugin cascade with child skill and child server name collisions; secret moved to account scope and back; non-member space; invisible item; second user cannot mutate the first user's item; and the missing, mixed-case, and `application/json-patch+json` content types.
+- Capture handler and session outages through the real Hono app (`mountRpcRoute` and `handleHttpError`) and compare status, content type, body, and `Retry-After`.
 - Skip clearly without a local database; never touch a non-local database.
 
 ### Topology proof
@@ -86,15 +87,27 @@ Add `apps/api/scripts/availability-set-parity.test.mjs`:
 ## Implementation notes (2026-11-28)
 
 - `rust/api/src/availability_set.rs` owns exactly `POST /rpc/availability/set`. It reuses the sidecar client, the shared `rpc` decorator and body ceiling, the SQLx pool, and the derived bypass key; it adds `rpc::read_limited_body` for the request body.
-- Input decoding matches oRPC: only `application/json` is read, an empty body or a non-object document is no input, and a JSON `null` or unparseable body is Node's `Malformed request` envelope. Validation reproduces the intersection of `{kind,id}` and `SpaceAvailability` issue by issue, including the duplicated `expected object` issue for a non-object input and the `later` issue order. Captured Node bytes are pinned for a missing field, bad kind, empty array, non-string id, missing envelope, and the combined case.
+- Input decoding matches oRPC's `toStandardBody`: a missing `Content-Type` is JSON, a value starting with `application/json` is JSON with a case-sensitive prefix, other media types are no input, an empty body or a non-object document is no input, and a JSON `null` or unparseable body is Node's `Malformed request` envelope. Validation reproduces the intersection of `{kind,id}` and `SpaceAvailability` issue by issue, including the duplicated `expected object` issue for a non-object input and the `later` issue order. Captured Node bytes are pinned for a missing field, bad kind, empty array, non-string id, missing envelope, and the combined case.
 - One transaction sets tenant settings for `assertOwnSpaces` and the visible-item read, then switches transaction-locally to the system settings for the name checks, writes, secret moves, and plugin cascade. No `set_config(..., false)`.
 - Advisory locks use `pg_advisory_xact_lock(hashtextextended($1, 0))` with `plugin:<userId>`, `names:skill:<userId>`, and `names:mcpServer:<userId>`.
-- Name checks use the database's `lower(name)` for skills and exact `slug` for MCP servers, and only an overlapping availability conflicts. A plugin checks every child skill and server before writing anything.
+- Name checks use `ILIKE` with the raw name for skills and exact `slug` for MCP servers, and only an overlapping availability conflicts. A plugin checks every child skill and server before writing anything.
 - Placement mirrors `place`: deduplicated requested spaces, Node's home rule, `[home, ...requested without home]`, the item's home/allSpaces update, delete-then-insert availability rows, account-scope secret when the item reaches more than one space, and child skill/server placement for an install. Agent skills and MCP servers also set `updatedAt = now()`, as Prisma's update does.
-- The route mounts only when `RAKAZO_AUTH_SIDECAR_TOKEN` is set. Database outages answer Node's captured RPC 503 envelope with no `Retry-After`; other database failures are a sanitized 500.
+- The route mounts only when `RAKAZO_AUTH_SIDECAR_TOKEN` is set. A handler database outage answers Node's captured oRPC JSON 503 with `Retry-After: 5` (added by Node's `mountRpcRoute`); other database failures are a sanitized 500.
+- A sidecar/session outage is outside oRPC in Node, so Hono answers `text/plain; charset=UTF-8` `Service Unavailable` with `Retry-After: 5`. The shared `rpc::refusal` uses that for every authenticated Rust route.
+- Request body decoding matches oRPC's `toStandardBody`: a missing `Content-Type` is JSON, a value starting with `application/json` (case-sensitive prefix) is JSON, and other media types are no input.
+- Skill name checks use `ILIKE` with the raw name, matching Prisma's `mode: "insensitive"`; `_`, `%`, and `\` remain pattern characters.
 - `rust/api/tests/availability_set.rs` proves the route with a stub sidecar and an injected placement. `rust/api/tests/availability_set_postgres.rs` proves a successful write leaves no `app.*` setting on the reused backend and that the route blocks on the exact `names:skill:<userId>` and `plugin:<userId>` locks held by another connection.
 - `apps/api/scripts/availability-set-parity.test.mjs` builds each case twice, runs Node's real oRPC handler and `setAvailability` against the first state and the Rust binary against the second, compares the bytes, and compares `agent_skills`, `mcp_servers`, `capability_installs`, the three availability tables, and `secrets` row for row. Error cases additionally prove neither side changed a row.
 - Topology: `infra/compose/edge-topology.toml` adds only the exact POST. The seed now resets the proof's items and adds a child skill, a child server with a secret, and two case-insensitive same-named skills in different spaces. The proof writes the install through Rust and reads it through Node, writes it back through Node and reads it through Rust, moves the skill through Rust and reads the row through Node, writes it back through Node and reads it through Rust, and proves the conflict and non-member bytes with unchanged rows plus 401/403 and every fallback.
+
+## Round 2 (2026-11-28)
+
+- Handler outages now match Node's real route: the oRPC JSON 503 with `Retry-After: 5`. The parity scripts capture them through `mountRpcRoute` with request logging, CORS, and the no-store middleware; the bare `RPCHandler` had missed the header.
+- Sidecar/session outages now match Hono's `handleHttpError`: `text/plain; charset=UTF-8`, body `Service Unavailable`, `Retry-After: 5`. The shared `rpc.rs` refusal applies it to presets, items, and set.
+- Body decoding now models `toStandardBody`: missing `Content-Type` is JSON; the prefix check is case-sensitive `application/json`; `application/json-patch+json` is JSON; `Application/JSON` and other media types are no input.
+- Skill names now use `ILIKE` with the raw parameter, so `_`, `%`, and `\` are patterns exactly as Prisma's insensitive mode sends them.
+- Parity fixtures now use the same name for the overlapping and non-overlapping skill checks, add an exact non-overlapping MCP slug, add `_` and `%` name cases, and add the actor-space home branch with duplicate and reordered space ids.
+- A CI job (`rust-api-postgres`) in both workflow copies migrates a service-backed Postgres with a runtime login, builds the release binary, and runs both Node parity scripts and the real-PostgreSQL write tests on pull requests and main. It does not run the manual topology gate.
 
 ## Verification
 
@@ -105,7 +118,9 @@ cargo test --manifest-path rust/edge/Cargo.toml --locked
 cargo fmt --check --manifest-path rust/api/Cargo.toml
 cargo clippy --manifest-path rust/api/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path rust/api/Cargo.toml --locked
+node --import=tsx --test apps/api/scripts/availability-parity.test.mjs
 node --import=tsx --test apps/api/scripts/availability-set-parity.test.mjs
+pnpm test:edge-topology
 pnpm test:edge-topology --skip-build --report rust/edge/report/topology-proof.json
 rtk pnpm --filter @rakazo/testkit check
 rtk pnpm checks

@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:3800",
+  "origin": "http://127.0.0.1:6531",
   "steps": {
     "health": {
       "edgeHealth": 200,
@@ -138,7 +138,7 @@
       "routedToRust": true
     },
     "stream": {
-      "firstFrameMs": 0,
+      "firstFrameMs": 1,
       "initialTypes": [
         "artifacts",
         "computerUpdates",
@@ -155,7 +155,7 @@
       "afterAbort": 200
     },
     "export": {
-      "bytes": 1431,
+      "bytes": 1426,
       "entries": 3,
       "type": "application/zip",
       "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""

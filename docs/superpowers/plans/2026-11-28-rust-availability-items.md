@@ -25,7 +25,7 @@ Port the authenticated `availability.items` RPC to Rust with Node's exact DTO, o
 - `availability.spaceIds` starts with the item's home `spaceId`, then the `availableIn` rows' `spaceId` values in Node's observed order, excluding duplicates of the home space. Node returns the rows' own order (Prisma emits no `ORDER BY` for the relation and the plan is a small-table scan); the parity fixture pins that order by inserting availability rows out of space order, and Rust emits one `IN` query per table with the same shape.
 - Headers: `content-type: application/json`, `cache-control: no-store`, the configured CORS origin with credentials, `x-rakazo-build` when present, and renewal `set-cookie` values.
 - Refusals: 401, 403, 426, 413, 500, 503 exactly as the presets route. An unreachable sidecar is 503, never 401.
-- Database outage: captured from Node's real route path. `handleRpcError` turns a recognised outage into `ORPCError("SERVICE_UNAVAILABLE")`, so Node answers `503` with `{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}`, `cache-control: no-store`, and **no** `Retry-After` (unlike the sidecar outage, which keeps `Retry-After: 5`). The parity script captures this through the real oRPC error interceptor; never expose SQL, connection text, or driver detail.
+- Database outage: captured from Node's real Hono route. `handleRpcError` turns a recognised outage into `ORPCError("SERVICE_UNAVAILABLE")` and marks it, then `mountRpcRoute` answers `503` with `{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}`, `cache-control: no-store`, and `Retry-After: 5`. The sidecar/session outage is outside oRPC, so Hono answers `text/plain; charset=UTF-8` `Service Unavailable` with `Retry-After: 5`. The parity script captures both through `mountRpcRoute` and the real error handlers; never expose SQL, connection text, or driver detail.
 - Unknown paths and methods are 404. Exact raw path only; trailing slash, query, encoded path, and other methods stay on Node.
 
 ## RLS context
@@ -72,7 +72,7 @@ spaceIds: [row.spaceId, ...availableIn.spaceId.filter(id => id !== row.spaceId)]
 - Empty result is `{"json":[]}`.
 - CORS normalized origin, build header, renewal cookies, no-store.
 - Exact path/method matching; fallbacks are handled by the edge, and unknown paths are 404.
-- Database outage maps to Node's captured 503 envelope (no `Retry-After`); other errors 500; no SQL or connection detail.
+- Database outage maps to Node's captured 503 envelope with `Retry-After: 5`; the sidecar outage is Node's plain-text 503 with `Retry-After: 5`; other errors 500; no SQL or connection detail.
 - No session-level settings leak across a reused connection; the real-PostgreSQL test proves the settings reset after commit and runs on the same backend.
 
 ### Node parity with a disposable PostgreSQL 18
@@ -116,6 +116,12 @@ Add `apps/api/scripts/availability-parity.test.mjs`, in the same package as the 
 - Spec fix: `%25` is unwrapped only before two ASCII decimal digits, matching Node's `/%25(\d\d)/g`. Node vectors cover a space or malformed escape before `%2F`, `%2A`, `%c3%a9`, and `%25ab`; `%25ab` stays double-encoded.
 - Evidence fix: identifiers and raw bodies were removed from the topology report, and `--report <path>` writes the proof JSON to a reproducible artifact.
 - Verification: the API image was rebuilt with the key fix; the full gate and the `--skip-build --report` gate both passed with `"ok": true`.
+
+## Round 2 (2026-11-28)
+
+- The outage capture now runs through the real Hono app: `mountRpcRoute`, `handleHttpError`, request logging, CORS, and the no-store middleware. The bare `RPCHandler` missed the route's `Retry-After: 5` on a handler outage.
+- A sidecar/session outage is Node's Hono `text/plain; charset=UTF-8` 503 `Service Unavailable` with `Retry-After: 5`, not the oRPC JSON envelope. The shared Rust `rpc::refusal` now matches it for every authenticated route.
+- A recognised handler outage now answers Node's oRPC JSON 503 with `Retry-After: 5`.
 
 ## Verification
 

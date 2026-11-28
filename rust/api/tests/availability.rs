@@ -522,7 +522,8 @@ async fn route_refusal_envelopes_match_node() {
         ),
         (
             503,
-            r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#,
+            // Node's session lookup fails outside oRPC, so Hono answers plain text.
+            "Service Unavailable",
         ),
     ] {
         let (route, _stub, _) =
@@ -536,10 +537,18 @@ async fn route_refusal_envelopes_match_node() {
         );
         if status == 503 {
             assert_eq!(
+                header_value_of(&response, "content-type").as_deref(),
+                Some("text/plain; charset=UTF-8")
+            );
+            assert_eq!(
                 header_value_of(&response, "retry-after").as_deref(),
                 Some("5")
             );
         } else {
+            assert_eq!(
+                header_value_of(&response, "content-type").as_deref(),
+                Some("application/json")
+            );
             assert_eq!(header_value_of(&response, "retry-after"), None);
         }
     }
@@ -567,7 +576,11 @@ async fn route_answers_a_sidecar_outage_with_retry_after() {
     assert_eq!(response.status, 503);
     assert_eq!(
         std::str::from_utf8(&response.body).unwrap(),
-        r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#
+        "Service Unavailable"
+    );
+    assert_eq!(
+        header_value_of(&response, "content-type").as_deref(),
+        Some("text/plain; charset=UTF-8")
     );
     assert_eq!(
         header_value_of(&response, "retry-after").as_deref(),
@@ -603,8 +616,11 @@ async fn route_maps_a_database_outage_to_node_service_unavailable() {
         std::str::from_utf8(&response.body).unwrap(),
         r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#
     );
-    // Node's RPC path answers the outage through oRPC, which does not add Retry-After.
-    assert_eq!(header_value_of(&response, "retry-after"), None);
+    // Node's mountRpcRoute adds Retry-After to the oRPC 503 after marking the outage.
+    assert_eq!(
+        header_value_of(&response, "retry-after").as_deref(),
+        Some("5")
+    );
     assert!(!String::from_utf8_lossy(&response.body).contains(secret));
 }
 

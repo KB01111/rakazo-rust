@@ -177,6 +177,16 @@ fn ok_placement() -> (ItemPlacement, Arc<Mutex<Vec<SetAvailabilityRequest>>>) {
     }))
 }
 
+/// Serves every valid request, for tests that send more than one.
+fn always_ok_placement() -> ItemPlacement {
+    ItemPlacement::new(|_request| async {
+        Ok(SpaceAvailability {
+            all_spaces: false,
+            space_ids: vec!["space-a".to_string(), "space-b".to_string()],
+        })
+    })
+}
+
 fn failing_placement<F>(make: F) -> ItemPlacement
 where
     F: Fn() -> SetError + Send + Sync + 'static,
@@ -434,6 +444,52 @@ async fn route_matches_node_validation_envelopes() {
 }
 
 #[tokio::test]
+async fn route_matches_orpc_content_type_decoding() {
+    let (stub, _) = start_stub(actor_reply()).await;
+    let state = AvailabilitySetState::with_limits(
+        auth_client(&stub.base, Duration::from_secs(2)),
+        WEB_ORIGIN,
+        16 * 1024 * 1024,
+        10,
+        always_ok_placement(),
+    )
+    .unwrap();
+    let route = TestServer::start(set_router(state)).await;
+    let body = VALID_INPUT.as_bytes().to_vec();
+
+    // A missing Content-Type is JSON in oRPC.
+    let missing = post(&route.base, AVAILABILITY_SET_PATH, &[], body.clone()).await;
+    assert_eq!(missing.status, 200);
+    assert_eq!(std::str::from_utf8(&missing.body).unwrap(), SUCCESS_BODY);
+
+    // The prefix check is case-sensitive, so this body is not JSON and is no input.
+    let mixed = post(
+        &route.base,
+        AVAILABILITY_SET_PATH,
+        &[("content-type", "Application/JSON")],
+        body.clone(),
+    )
+    .await;
+    assert_eq!(mixed.status, 400);
+    assert!(
+        std::str::from_utf8(&mixed.body)
+            .unwrap()
+            .contains(r#""expected":"object""#)
+    );
+
+    // Any value that starts with `application/json` is parsed as JSON, including this one.
+    let patch = post(
+        &route.base,
+        AVAILABILITY_SET_PATH,
+        &[("content-type", "application/json-patch+json")],
+        body,
+    )
+    .await;
+    assert_eq!(patch.status, 200);
+    assert_eq!(std::str::from_utf8(&patch.body).unwrap(), SUCCESS_BODY);
+}
+
+#[tokio::test]
 async fn route_maps_not_found_and_name_conflicts_to_node_envelopes() {
     type ErrorCase = (fn() -> SetError, u16, &'static str);
     let cases: [ErrorCase; 3] = [
@@ -477,8 +533,11 @@ async fn route_maps_a_database_outage_to_node_service_unavailable() {
         std::str::from_utf8(&response.body).unwrap(),
         r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#
     );
-    // Node's RPC path answers the outage through oRPC, which does not add Retry-After.
-    assert_eq!(header_value_of(&response, "retry-after"), None);
+    // Node's mountRpcRoute adds Retry-After to the oRPC 503 after marking the outage.
+    assert_eq!(
+        header_value_of(&response, "retry-after").as_deref(),
+        Some("5")
+    );
     assert!(!String::from_utf8_lossy(&response.body).contains(secret));
 }
 
@@ -530,7 +589,8 @@ async fn route_refusal_envelopes_match_node() {
             503,
             "ignored",
             503,
-            r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#,
+            // Node's session lookup fails outside oRPC, so Hono answers plain text.
+            "Service Unavailable",
         ),
     ] {
         let (placement, _) = ok_placement();
@@ -541,10 +601,18 @@ async fn route_refusal_envelopes_match_node() {
         assert_eq!(std::str::from_utf8(&response.body).unwrap(), expected);
         if status == 503 {
             assert_eq!(
+                header_value_of(&response, "content-type").as_deref(),
+                Some("text/plain; charset=UTF-8")
+            );
+            assert_eq!(
                 header_value_of(&response, "retry-after").as_deref(),
                 Some("5")
             );
         } else {
+            assert_eq!(
+                header_value_of(&response, "content-type").as_deref(),
+                Some("application/json")
+            );
             assert_eq!(header_value_of(&response, "retry-after"), None);
         }
     }

@@ -178,41 +178,91 @@ function request(baseUrl, { method = "POST", requestPath = ROUTE, headers = {}, 
   });
 }
 
-/** Node's real oRPC handler for this procedure with a Prisma whose transaction throws P1001. */
-async function nodeOutageEnvelope(actor) {
-  const { implement, onError } = await import("@orpc/server");
-  const { RPCHandler } = await import("@orpc/server/fetch");
+/**
+ * Node's real Hono app, mounted with `mountRpcRoute`, for the handler and session outage paths.
+ * A bare `RPCHandler` misses the route's `Retry-After` and Hono's plain-text session failure.
+ */
+async function nodeOutageResponses(actor) {
+  const { Hono } = await import("hono");
+  const { cors } = await import("hono/cors");
+  const { implement } = await import("@orpc/server");
   const { appContract } = await import("@rakazo/contracts");
   const { createLogger, installLogger } = await import("@rakazo/logging");
+  const { requestLogging } = await import("@rakazo/logging/hono");
+  const { mountRpcRoute } = await import("../src/http/rpc-route.ts");
+  const { handleHttpError } = await import("../src/rpc-errors.ts");
   const { listOwnItems } = await import("../src/spaces/name-claims.ts");
-  const { handleRpcError } = await import("../src/rpc-errors.ts");
   installLogger(createLogger({ service: "availability-parity", level: "off", sinks: [] }));
-  const prisma = {
-    $transaction: async () => {
-      throw Object.assign(new Error("Can't reach database server at db:5432"), { code: "P1001" });
-    },
+
+  const outage = () =>
+    Object.assign(new Error("Can't reach database server at db:5432"), { code: "P1001" });
+  const outagePrisma = { $transaction: async () => Promise.reject(outage()) };
+  const env = {
+    webOrigin: ORIGIN,
+    apiUrl: ORIGIN,
+    authUrl: ORIGIN,
+    nodeEnv: "test",
+    maxUploadSizeBytes: 16 * 1024 * 1024,
+    minimumClientBuilds: {},
   };
-  const osi = implement({ availability: { items: appContract.availability.items } }).$context();
-  const router = osi.router({
-    availability: {
-      items: osi.availability.items.handler(() => listOwnItems(prisma, actor)),
-    },
-  });
-  const rpc = new RPCHandler(router, {
-    clientInterceptors: [onError((error, { path }) => handleRpcError(error, path))],
-  });
-  const { response } = await rpc.handle(
-    new Request(`http://127.0.0.1${ROUTE}`, {
+
+  function build({ requestSession, handler }) {
+    const osi = implement({ availability: { items: appContract.availability.items } }).$context();
+    const router = osi.router({
+      availability: {
+        items: osi.availability.items.handler(({ context }) => handler(context.actor)),
+      },
+    });
+    const app = new Hono();
+    app.onError(handleHttpError);
+    app.use(
+      "*",
+      requestLogging(createLogger({ service: "availability-parity", level: "off", sinks: [] })),
+    );
+    app.use(
+      "*",
+      cors({
+        origin: ORIGIN,
+        credentials: true,
+        exposeHeaders: ["x-rakazo-build", "x-voice-id"],
+      }),
+    );
+    app.use("/rpc/*", async (c, next) => {
+      await next();
+      c.header("cache-control", "no-store");
+    });
+    mountRpcRoute(app, router, requestSession, env);
+    return app;
+  }
+
+  const call = async (app) => {
+    const response = await app.request(`http://127.0.0.1${ROUTE}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", origin: ORIGIN },
       body: "{}",
-    }),
-    { prefix: "/rpc" },
-  );
+    });
+    return {
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+      retryAfter: response.headers.get("retry-after"),
+      cacheControl: response.headers.get("cache-control"),
+      body: await response.text(),
+    };
+  };
+
+  const handlerApp = build({
+    requestSession: async () => ({ actor, sessionId: "session-1" }),
+    handler: (contextActor) => listOwnItems(outagePrisma, contextActor),
+  });
+  const sessionApp = build({
+    requestSession: async () => {
+      throw outage();
+    },
+    handler: () => [],
+  });
   return {
-    status: response.status,
-    retryAfter: response.headers.get("retry-after"),
-    body: await response.text(),
+    handler: await call(handlerApp),
+    session: await call(sessionApp),
   };
 }
 
@@ -227,6 +277,7 @@ test("availability.items matches Node byte for byte", { skip, timeout: 90_000 },
   const stub = await startStub();
   const rust = await startRust({ internal: stub.url, database: databaseUrl });
   let outageRust;
+  let authOutageRust;
 
   const stamp = `availability-parity-${process.pid}-${Date.now().toString(36)}`;
   const now = new Date("2026-01-01T00:00:00Z");
@@ -306,6 +357,7 @@ test("availability.items matches Node byte for byte", { skip, timeout: 90_000 },
       });
     } finally {
       if (outageRust) await outageRust.close();
+      if (authOutageRust) await authOutageRust.close();
       await rust.close();
       await stub.close();
       await pool.end();
@@ -517,14 +569,16 @@ test("availability.items matches Node byte for byte", { skip, timeout: 90_000 },
   assert.equal(gotEmpty.status, 200);
   assert.equal(gotEmpty.body.toString("utf8"), '{"json":[]}');
 
-  // Node's own database-outage answer for this procedure, captured through the real error path.
-  const nodeOutage = await nodeOutageEnvelope(ownerActor);
-  assert.equal(nodeOutage.status, 503);
+  // Node's own handler outage, captured through the real Hono RPC route.
+  const nodeOutage = await nodeOutageResponses(ownerActor);
+  assert.equal(nodeOutage.handler.status, 503);
+  assert.equal(nodeOutage.handler.contentType, "application/json");
+  assert.equal(nodeOutage.handler.cacheControl, "no-store");
+  assert.equal(nodeOutage.handler.retryAfter, "5");
   assert.equal(
-    nodeOutage.body,
+    nodeOutage.handler.body,
     '{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}',
   );
-  assert.equal(nodeOutage.retryAfter, null);
 
   stub.set(ownerActor);
   outageRust = await startRust({
@@ -534,10 +588,29 @@ test("availability.items matches Node byte for byte", { skip, timeout: 90_000 },
   const rustOutage = await request(outageRust.url, {
     headers: { origin: ORIGIN, cookie: "session_token=synthetic" },
   });
-  assert.equal(rustOutage.status, nodeOutage.status);
-  assert.equal(rustOutage.body.toString("utf8"), nodeOutage.body);
-  assert.equal(rustOutage.headers["retry-after"], nodeOutage.retryAfter ?? undefined);
+  assert.equal(rustOutage.status, nodeOutage.handler.status);
+  assert.equal(rustOutage.headers["content-type"], nodeOutage.handler.contentType);
+  assert.equal(rustOutage.headers["retry-after"], nodeOutage.handler.retryAfter);
+  assert.equal(rustOutage.body.toString("utf8"), nodeOutage.handler.body);
   assert.equal(rustOutage.body.toString("utf8").includes("postgres"), false);
+
+  // Node's session lookup fails outside oRPC, so Hono answers plain text.
+  assert.equal(nodeOutage.session.status, 503);
+  assert.equal(nodeOutage.session.contentType, "text/plain; charset=UTF-8");
+  assert.equal(nodeOutage.session.cacheControl, "no-store");
+  assert.equal(nodeOutage.session.retryAfter, "5");
+  assert.equal(nodeOutage.session.body, "Service Unavailable");
+  authOutageRust = await startRust({
+    internal: "http://127.0.0.1:1",
+    database: databaseUrl,
+  });
+  const rustAuthOutage = await request(authOutageRust.url, {
+    headers: { origin: ORIGIN, cookie: "session_token=synthetic" },
+  });
+  assert.equal(rustAuthOutage.status, nodeOutage.session.status);
+  assert.equal(rustAuthOutage.headers["content-type"], nodeOutage.session.contentType);
+  assert.equal(rustAuthOutage.headers["retry-after"], nodeOutage.session.retryAfter);
+  assert.equal(rustAuthOutage.body.toString("utf8"), nodeOutage.session.body);
 
   const unknown = await request(rust.url, {
     method: "GET",
