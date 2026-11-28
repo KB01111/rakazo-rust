@@ -8,10 +8,12 @@ Ported surface:
 
 - `rkz1` text AES-256-GCM encryption and decryption.
 - Local space-key wrap and unwrap under a 32-byte master key.
+- `RKZA\x01` artifact header parsing, sealing, and opening.
 
 Stays TypeScript: `content-encryption.ts`, `ContentKeyRing`, the PostgreSQL key store,
 Prisma, RLS, model policy, `env` master-key derivation (`HKDF-SHA256`), provider
-selection, artifact streaming, `$sealed` JSON, and blind-index tokens.
+selection, asynchronously resolved artifact keys, artifact stores, `$sealed` JSON,
+and blind-index tokens.
 
 ## Formats
 
@@ -38,16 +40,39 @@ Space-key wrap:
 - Unwrap rejects bodies shorter than 28 bytes, authentication failures, and any
   authenticated plaintext that is not 32 bytes.
 
+Artifact stream:
+
+```text
+"RKZA" 0x01 | u8 keyIdLength L | L key-id bytes | 8-byte nonce prefix
+segment = AES-256-GCM(plaintext 0..65536, nonce = prefix || u32be counter, tag 16)
+```
+
+- Header length is `14 + L`, at most 269 bytes.
+- A full plaintext segment is 65,536 bytes. The final segment is shorter, possibly
+  empty, so an exact multiple emits an extra empty final segment.
+- AAD: raw header bytes, then `0x00`, space id, `0x00`, file id, `0x00`, and the
+  final flag (`1` final, `0` not).
+- Opening checks the header key id before decrypting any segment, yields authenticated
+  full segments as they complete, and authenticates the final segment at end of input.
+- The explicit nonce prefix is a test-only seam; `Sealer::new(..., None)` picks a
+  fresh random prefix.
+
 Public errors preserve the TypeScript text:
 
 - `Encrypted content could not be decrypted`
 - `Encrypted content names another key`
 - `Space key could not be unwrapped with master key <id>`
+- `Encrypted artifact header is malformed`
+- `Encrypted artifact is truncated`
+- `Encrypted artifact failed authentication`
+- `Encrypted artifact names another key`
+- `Space key id is too long` (plain `Error`, seal side)
 
 ## Proof CLI
 
 `src/cli.rs` and `content-crypto-cli` exist only for
-`packages/db/scripts/content-crypto-cross.test.mjs`. The binary reads one JSON request per
+`packages/db/scripts/content-crypto-cross.test.mjs`, which imports the artifact
+sibling `content-artifact-cross.test.mjs`. The binary reads one JSON request per
 stdin line and writes one response per stdout line. It is test-only: never import,
 spawn, or ship it from a product path.
 
@@ -56,11 +81,18 @@ spawn, or ship it from a product path.
 {"op":"decrypt_text","key":{...},"location":{...},"value":"..."}
 {"op":"wrap_key","master_key_id":"...","master_key":"hex","data_key":"hex","space_id":"...","version":1}
 {"op":"unwrap_key","master_key":"hex","wrapped":{...},"space_id":"...","version":1}
+{"op":"seal_artifact","key":{...},"fileId":"file-1","prefix":"hex8","chunks":["hex"]}
+{"op":"open_artifact","key":{...},"fileId":"file-1","chunks":["hex"]}
+{"op":"parse_artifact_head","head":"hex"}
 ```
 
+`seal_artifact` returns `{"header":"hex","segments":["hex"],"bytes":"hex"}` and omits
+`prefix` to use a random one. `open_artifact` returns the plaintext hex. The
+`parse_artifact_head` result reports `sealed`, `keyId`, `state`
+(`need_more`, `not_sealed`, `malformed`, or `complete`), `raw`, and `noncePrefix`.
 Responses are `{"ok":true,"result":...}` or
 `{"ok":false,"error":{"name":"...","message":"..."}}`. Request objects use camelCase
-for `spaceId`, `rowId`, `masterKeyId`, and `wrappedKey`.
+for `spaceId`, `rowId`, `masterKeyId`, `wrappedKey`, and `fileId`.
 
 ## Verification
 
@@ -85,5 +117,19 @@ no caller-level benchmark and no production bridge in this unit.
 - Encryption rejects an empty key id or one containing a colon, because such a value
   cannot round-trip through the `rkz1` header. Stored key ids are nonempty and
   colon-free.
-- Artifact streaming (`RKZA\x01`), key-ring caching, and master-key lookup are not
-  part of this crate.
+- Artifact key ids may be empty, contain colons or NULs, or be multibyte; only the
+  UTF-8 byte length (0..=255) matters. Valid UTF-8 is required for parity. Node
+  decodes an invalid UTF-8 id lossily and recomputes the header length from the
+  replacement string, while Rust reports the header malformed; that divergence is
+  documented and excluded from the parity corpus.
+- Artifact segments are independently authenticated. Whole-segment splicing between
+  two files with different file ids fails authentication; splicing whole valid
+  segments within the same space, file id, key, and prefix is accepted by design,
+  because the format does not add a whole-stream MAC.
+- Segment counters are checked: a stream that would need more than `u32::MAX`
+  segments returns `Encrypted artifact is too long` instead of wrapping. That limit
+  is proof-only and has no TypeScript equivalent; Node would raise a range error far
+  beyond any real file.
+- Asynchronous `keyFor` lookup, the key ring, artifact stores, `AbortSignal`
+  cancellation, N-API/Wasm packaging, and `$sealed` JSON are not part of this crate.
+  There is no caller-level benchmark or performance claim.

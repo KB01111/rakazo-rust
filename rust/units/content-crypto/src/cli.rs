@@ -9,13 +9,20 @@ use std::io::{self, BufRead, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use content_crypto::artifact::{
+    HeaderParse, artifact_key_id, is_sealed_artifact, parse_artifact_header,
+};
 use content_crypto::{
-    ContentCryptoError, ContentLocation, DataKey, WrappedKey, decrypt_text, encrypt_text,
-    unwrap_key, wrap_key,
+    ContentCryptoError, ContentLocation, DataKey, Opener, Sealer, WrappedKey, decrypt_text,
+    encrypt_text, unwrap_key, wrap_key,
 };
 
 const KEY_BYTES: usize = 32;
 const KEY_FORMAT: &str = "Key must be 64 hex characters";
+const PREFIX_FORMAT: &str = "Prefix must be 16 hex characters";
+const CHUNK_FORMAT: &str = "Chunk must be hex";
+const HEAD_FORMAT: &str = "Head must be hex";
+const SEALED_SEGMENT: usize = content_crypto::ARTIFACT_SEGMENT + content_crypto::ARTIFACT_TAG;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -42,6 +49,22 @@ enum Request {
         wrapped: CliWrapped,
         space_id: String,
         version: u32,
+    },
+    SealArtifact {
+        key: CliKey,
+        #[serde(rename = "fileId")]
+        file_id: String,
+        prefix: Option<String>,
+        chunks: Vec<String>,
+    },
+    OpenArtifact {
+        key: CliKey,
+        #[serde(rename = "fileId")]
+        file_id: String,
+        chunks: Vec<String>,
+    },
+    ParseArtifactHead {
+        head: String,
     },
 }
 
@@ -141,6 +164,21 @@ fn location(cli: CliLocation) -> ContentLocation {
     }
 }
 
+fn decode_prefix(value: &str) -> Result<[u8; 8], String> {
+    let bytes = hex::decode(value).map_err(|_| PREFIX_FORMAT.to_string())?;
+    bytes.try_into().map_err(|_| PREFIX_FORMAT.to_string())
+}
+
+fn decode_chunk(value: &str) -> Result<Vec<u8>, String> {
+    hex::decode(value).map_err(|_| CHUNK_FORMAT.to_string())
+}
+
+fn push_segments(segments: &mut Vec<String>, output: &[u8]) {
+    for segment in output.chunks(SEALED_SEGMENT) {
+        segments.push(hex::encode(segment));
+    }
+}
+
 fn handle(request: Request) -> Response {
     match request {
         Request::EncryptText {
@@ -209,6 +247,110 @@ fn handle(request: Request) -> Response {
                 unwrap_key(&master, &wrapped, &space_id, version)
                     .map(|key| json!(hex::encode(key))),
             )
+        }
+        Request::SealArtifact {
+            key,
+            file_id,
+            prefix,
+            chunks,
+        } => {
+            let key = match data_key(key) {
+                Ok(key) => key,
+                Err(message) => return Response::error("Error", message),
+            };
+            let prefix = match prefix {
+                Some(value) => match decode_prefix(&value) {
+                    Ok(prefix) => Some(prefix),
+                    Err(message) => return Response::error("Error", message),
+                },
+                None => None,
+            };
+            let mut sealer = match Sealer::new(&key, &file_id, prefix) {
+                Ok(sealer) => sealer,
+                Err(error) => return Response::error(error.name(), error.to_string()),
+            };
+            let header = sealer.header().to_vec();
+            let mut sealed = header.clone();
+            let mut segments = Vec::new();
+            for chunk in chunks {
+                let chunk = match decode_chunk(&chunk) {
+                    Ok(chunk) => chunk,
+                    Err(message) => return Response::error("Error", message),
+                };
+                match sealer.push(&chunk) {
+                    Ok(output) => {
+                        sealed.extend_from_slice(&output);
+                        push_segments(&mut segments, &output);
+                    }
+                    Err(error) => return Response::error(error.name(), error.to_string()),
+                }
+            }
+            match sealer.finish() {
+                Ok(output) => {
+                    sealed.extend_from_slice(&output);
+                    push_segments(&mut segments, &output);
+                }
+                Err(error) => return Response::error(error.name(), error.to_string()),
+            }
+            Response::ok(json!({
+                "header": hex::encode(header),
+                "segments": segments,
+                "bytes": hex::encode(sealed),
+            }))
+        }
+        Request::OpenArtifact {
+            key,
+            file_id,
+            chunks,
+        } => {
+            let key = match data_key(key) {
+                Ok(key) => key,
+                Err(message) => return Response::error("Error", message),
+            };
+            let mut opener = Opener::new(key, &file_id);
+            let mut plaintext = Vec::new();
+            for chunk in chunks {
+                let chunk = match decode_chunk(&chunk) {
+                    Ok(chunk) => chunk,
+                    Err(message) => return Response::error("Error", message),
+                };
+                match opener.push(&chunk) {
+                    Ok(output) => plaintext.extend_from_slice(&output),
+                    Err(error) => return Response::error(error.name(), error.to_string()),
+                }
+            }
+            match opener.finish() {
+                Ok(output) => {
+                    plaintext.extend_from_slice(&output);
+                    Response::ok(json!(hex::encode(plaintext)))
+                }
+                Err(error) => Response::error(error.name(), error.to_string()),
+            }
+        }
+        Request::ParseArtifactHead { head } => {
+            let head = match hex::decode(&head) {
+                Ok(head) => head,
+                Err(_) => return Response::error("Error", HEAD_FORMAT.to_string()),
+            };
+            let sealed = is_sealed_artifact(&head);
+            let key_id = artifact_key_id(&head).map(str::to_string);
+            let (state, raw, nonce_prefix) = match parse_artifact_header(&head) {
+                HeaderParse::NeedMore => ("need_more", None, None),
+                HeaderParse::NotSealed => ("not_sealed", None, None),
+                HeaderParse::Malformed => ("malformed", None, None),
+                HeaderParse::Complete(header) => (
+                    "complete",
+                    Some(hex::encode(header.raw)),
+                    Some(hex::encode(header.nonce_prefix)),
+                ),
+            };
+            Response::ok(json!({
+                "sealed": sealed,
+                "keyId": key_id,
+                "state": state,
+                "raw": raw,
+                "noncePrefix": nonce_prefix,
+            }))
         }
     }
 }

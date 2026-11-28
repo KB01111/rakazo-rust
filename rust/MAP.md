@@ -12,7 +12,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 - Analyzer: 566 units; 240 ready, 188 caution, 3 blocked, 135 keep, 1 parse error.
 - Rust crates: four proof crates at `rust/units/contracts-text`, `rust/units/core-message-preview`, `rust/units/api-message-search` and `rust/units/content-crypto`, plus the Wave 0 transport edge at `rust/edge`; no production unit enabled and no traffic routed.
 - First approved approach: Rust core plus compatibility islands.
-- Current phase: the `rkz1` text AEAD and local space-key wrap formats are byte-proven against TypeScript through a test-only CLI, but the key ring, Prisma, policy and every caller stay TypeScript and no benchmark exists. API message-search projection is correctness-proven through a typed binary page call; every caller-level measurement is still slower than TypeScript, so the crate stays disabled and the API keeps its current JavaScript build. The Wave 0 API edge is built and conformance-tested behind no traffic path.
+- Current phase: the `rkz1` text AEAD, local space-key wrap formats, and `RKZA\x01` artifact stream are byte- and error-proven against TypeScript through a test-only CLI, but the key ring, Prisma, artifact stores, policy and every caller stay TypeScript and no benchmark exists. API message-search projection is correctness-proven through a typed binary page call; every caller-level measurement is still slower than TypeScript, so the crate stays disabled and the API keeps its current JavaScript build. The Wave 0 API edge is built and conformance-tested behind no traffic path.
 - Whole-app HTTP recording: pending a reproducible local API/database harness.
 - Front door: the Wave 0 Rust edge exists but has no production route; Caddy remains the public TLS/HTTP2 terminator.
 
@@ -54,7 +54,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 | Unit | State | Notes |
 | --- | --- | --- |
-| Content crypto and key wrapping | primitive proof passed; production boundary TypeScript (2026-11-28) | `rust/units/content-crypto` proves `rkz1` text AES-256-GCM and local space-key wrap in both directions against TypeScript with fixed synthetic vectors, tamper and wrong-context cases, and matching public error text. No artifact stream, `$sealed` JSON, blind index, key ring, Prisma, caller, or benchmark; not enabled. |
+| Content crypto and key wrapping | primitive and artifact proof passed; production boundary TypeScript (2026-11-28) | `rust/units/content-crypto` proves `rkz1` text AES-256-GCM, local space-key wrap, and the `RKZA\x01` artifact stream in both directions against TypeScript with fixed synthetic vectors, tamper and wrong-context cases, and matching public error text. No `$sealed` JSON, blind index, key ring, artifact store, Prisma, caller, or benchmark; not enabled. |
 | Secret store and wrapped environment values | open | Preserve legacy and current formats. |
 | Screen capabilities and user-device credentials | open | Exact AAD, nonce, and token rules. |
 | Archives and account import/export | kept (2026-11-27) | NO-GO as one crate. Conditional GO only for a narrow N-API account-ZIP container after error-identity, bidirectional corpus, equality policy, and caller benchmark gates; all orchestration and path policy stay TypeScript. See `research/account-zip.md`. |
@@ -163,6 +163,17 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 - Cross-language: 9 Node cases pass through the test-only CLI. Node encrypts and Rust decrypts, Rust encrypts and Node decrypts, both wrap directions succeed, and tamper/wrong-context cases return the same public name and message. Rust output is canonical unpadded base64url with the `rkz1:<id>:` header.
 - Limits: the Rust decoder is strict about canonical base64url while Node is permissive; authenticated invalid UTF-8 is read lossily to match Node. Artifact streaming, `$sealed` JSON, blind-index tokens, key-ring caching, master-key lookup, and error bridging stay open. There is no caller-level benchmark or performance claim.
 - Activation: none. The crate has no production import, bridge, traffic, migration, or database change.
+
+## Content artifact checkpoint
+
+- Crate: `rust/units/content-crypto`, extended with `src/artifact.rs`. Format per `rust/research/content-artifact.md`: `"RKZA" 0x01`, key-id length and bytes, 8-byte nonce prefix, then 65,536-byte AES-256-GCM segments with a `prefix || u32be counter` nonce and AAD of header, space id, file id, and final flag.
+- Surface: `is_sealed_artifact`, `artifact_key_id`, `parse_artifact_header`, incremental `Sealer` and `Opener`, and the test-only CLI operations `seal_artifact`, `open_artifact`, and `parse_artifact_head`. The explicit prefix is a test-only seam.
+- Native tests: 41 pass (8 unit, 17 artifact integration, 16 existing text/wrap integration). Artifact coverage includes every header prefix length, empty/colon/NUL/multibyte/255-byte ids, invalid UTF-8, bad magic, the eight fixed sizes (0, 1, 31, 65,535, 65,536, 65,537, 131,072, 200,001), one/zero/1-byte/9,973-byte chunks, header and segment boundary splits, exact-multiple empty final segments, wrong key/space/file, tamper, drop, append, reorder, duplicate, cross-file splice, truncation, wrong key id before decrypt, the 255/256-byte limit, counter overflow, and secret-free errors.
+- Fixed vectors: full hex for 0 and 1 bytes and all eight SHA-256 values match the research table. The Node oracle recomputes every sealed byte independently with `createCipheriv`.
+- Cross-language: `CONTENT_CRYPTO_CLI=<absolute path> node --import=tsx --test packages/db/scripts/content-crypto-cross.test.mjs` passes 16/16 through `content-artifact-cross.test.mjs`, including 19 error-parity cases, the chunking matrix, random-prefix structure, and header helpers both ways.
+- Known differences: Node decodes invalid UTF-8 key ids lossily while Rust reports malformed; the proof-only counter limit returns `Encrypted artifact is too long`; whole-segment splicing within one space/file id/key/prefix is accepted by design, while splicing between files fails because the file id is in the AAD.
+- Verification: fmt, clippy with `-D warnings`, locked tests and build, Biome, repository checks, and `git diff --check` are clean. There is no caller-level benchmark or performance claim.
+- Activation: none. Every key ring, Prisma, key-store, artifact-store, `AbortSignal`, bridge, packaging, and caller change stays TypeScript.
 
 ## API edge checkpoint
 

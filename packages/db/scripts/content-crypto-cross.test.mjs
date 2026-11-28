@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ciphertextKeyId, decryptText, encryptText } from "../src/encryption/content-crypto.ts";
 import { LocalKeyProvider } from "../src/encryption/content-keys.ts";
+import "./content-artifact-cross.test.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const binary =
@@ -83,7 +84,8 @@ function rust(request) {
   const result = spawnSync(binary, [], {
     input: `${JSON.stringify(request)}\n`,
     encoding: "utf8",
-    timeout: 30_000,
+    maxBuffer: 32 * 1024 * 1024,
+    timeout: 60_000,
     windowsHide: true,
   });
   assert.equal(result.error, undefined, `spawn failed: ${result.error}`);
