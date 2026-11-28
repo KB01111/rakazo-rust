@@ -54,7 +54,7 @@ const env = {
   apiUrl: origin,
   authUrl: origin,
   nodeEnv: "test",
-  maxUploadSizeBytes: 16 * 1024 * 1024,
+  maxUploadSizeBytes: 10 * 1024 * 1024,
   minimumClientBuilds: {},
 };
 

@@ -382,8 +382,8 @@ impl Decoded {
 
 fn decode_body(content_type: Option<&axum::http::HeaderValue>, body: &[u8]) -> Decoded {
     // oRPC treats a missing or empty Content-Type as JSON (`!contentType`) and checks the prefix
-    // case-sensitively. Other media types become a string, FormData, or a File, none of which is
-    // an RPC envelope.
+    // case-sensitively. Other media types become a string, FormData, or a File; this route accepts
+    // only the JSON envelope, and multipart is a documented difference.
     let json = content_type.is_none_or(|value| {
         value
             .to_str()
