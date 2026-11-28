@@ -140,8 +140,15 @@ async function pumpSse(response, queue, controller) {
           .join("\n");
         if (!data) continue;
         try {
-          queue.push(JSON.parse(data));
-        } catch {
+          const parsed = JSON.parse(data);
+          if (parsed?.error) {
+            throw new Error(`stream error: ${JSON.stringify(parsed.error).slice(0, 500)}`);
+          }
+          if (parsed && typeof parsed === "object" && "json" in parsed) {
+            queue.push(parsed.json);
+          }
+        } catch (error) {
+          if (error instanceof Error && error.message.startsWith("stream error:")) throw error;
           // An unparseable frame is not a signal.
         }
       }
@@ -321,6 +328,7 @@ async function main() {
   report.steps.rpc = { procedure: "me", email: me.email, userId: me.userId, spaceId: me.spaceId };
 
   // 3. SSE: first frame quickly, then live preference signals.
+  const controller = new AbortController();
   const stream = await fetch(`${EDGE}/rpc/notifications/subscribe`, {
     method: "POST",
     headers: {
@@ -331,6 +339,7 @@ async function main() {
       ...space,
     },
     body: "{}",
+    signal: controller.signal,
   });
   assert(
     stream.status === 200,
@@ -341,7 +350,6 @@ async function main() {
     `stream content-type is ${stream.headers.get("content-type")}`,
   );
   const queue = createEventQueue();
-  const controller = new AbortController();
   const pump = pumpSse(stream, queue, controller);
   const startedAt = Date.now();
   const first = await queue.next(3_000);

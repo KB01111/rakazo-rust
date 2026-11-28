@@ -34,6 +34,7 @@ async function main() {
     TOPOLOGY_EDGE_IMAGE: process.env.TOPOLOGY_EDGE_IMAGE ?? "rakazo/edge:topology",
   };
   const compose = composeRunner(project, env);
+  let cleanupFailed = false;
 
   try {
     compose([
@@ -52,7 +53,11 @@ async function main() {
     await waitForEdgeHealth(compose, 60_000);
     // The API service one-off carries the API environment and working directory, joins the
     // Compose network, and publishes no ports.
-    const report = compose(["run", "--rm", "--no-deps", "-T", "api", "node", proofScript], true);
+    const report = compose(
+      ["run", "--rm", "--no-deps", "-T", "api", "node", proofScript],
+      true,
+      300_000,
+    );
     process.stdout.write(report);
   } catch (error) {
     console.error("\nEdge topology logs:\n");
@@ -68,14 +73,16 @@ async function main() {
         `Edge topology kept running. Clean up with: docker compose -p ${project} -f ${topologyComposeFile} down -v`,
       );
     } else {
-      removeManagedComputers(compose, project);
+      if (!removeManagedComputers(compose, project)) cleanupFailed = true;
       try {
         compose(["down", "--volumes", "--remove-orphans"]);
       } catch (error) {
+        cleanupFailed = true;
         console.error(
           `edge topology cleanup failed: ${error instanceof Error ? error.message : error}`,
         );
       }
+      if (cleanupFailed) process.exitCode = 1;
     }
   }
 }

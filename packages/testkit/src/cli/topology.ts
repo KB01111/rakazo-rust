@@ -131,10 +131,11 @@ async function main() {
       if (cookie && botId) {
         await rpc(baseUrl, cookie, "bots/remove", { botId }).catch(() => undefined);
       }
-      removeManagedComputers(compose, project);
+      if (!removeManagedComputers(compose, project)) process.exitCode = 1;
       try {
         compose(["down", "--volumes", "--remove-orphans"]);
       } catch (error) {
+        process.exitCode = 1;
         console.error(`topology cleanup failed: ${error instanceof Error ? error.message : error}`);
       }
     }

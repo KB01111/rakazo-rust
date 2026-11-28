@@ -7,15 +7,16 @@ import { computerNetworkNameFor } from "@rakazo/sandbox-supervisor/computer-spec
 
 export const topologyComposeFile = path.resolve("infra/compose/docker-compose.topology.yml");
 
-export type Compose = (args: string[], capture?: boolean) => string;
+export type Compose = (args: string[], capture?: boolean, timeoutMs?: number) => string;
 
 export function composeRunner(project: string, env: NodeJS.ProcessEnv): Compose {
-  return (args, capture = false) =>
+  return (args, capture = false, timeoutMs) =>
     command(
       "docker",
       ["compose", "--project-name", project, "--file", topologyComposeFile, ...args],
       env,
       capture,
+      timeoutMs,
     );
 }
 
@@ -74,7 +75,7 @@ export function isolatedSupervisorNetworks(supervisorId: string, projectName: st
   return Object.keys(networks).filter((name) => name !== `${projectName}_default`);
 }
 
-export function removeManagedComputers(compose: Compose, projectName: string) {
+export function removeManagedComputers(compose: Compose, projectName: string): boolean {
   try {
     const supervisorId = compose(["ps", "--quiet", "supervisor"], true).trim();
     const networks = new Set(isolatedSupervisorNetworks(supervisorId, projectName));
@@ -139,10 +140,12 @@ export function removeManagedComputers(compose: Compose, projectName: string) {
       }
       docker(["network", "rm", networkId]);
     }
+    return true;
   } catch (error) {
     console.error(
       `managed computer cleanup failed: ${error instanceof Error ? error.message : error}`,
     );
+    return false;
   }
 }
 
@@ -167,12 +170,20 @@ export function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function command(commandName: string, args: string[], env: NodeJS.ProcessEnv, capture: boolean) {
+function command(
+  commandName: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  capture: boolean,
+  timeoutMs?: number,
+) {
   const result = spawnSync(commandName, args, {
     env,
     encoding: "utf8",
     stdio: capture ? "pipe" : "inherit",
+    timeout: timeoutMs,
   });
+  if (result.error) throw result.error;
   if (result.status !== 0) {
     const detail = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
     throw new Error(

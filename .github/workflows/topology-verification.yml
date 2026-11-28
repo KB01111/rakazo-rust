@@ -19,3 +19,14 @@ jobs:
       - run: pnpm test:topology
       - name: Replay computer tools against real Chromium without inference
         run: pnpm test:computer-replay --image=rakazo/computer:topology
+
+  edge:
+    name: Rust edge topology proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm test:edge-topology
