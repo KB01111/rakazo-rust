@@ -17,12 +17,14 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use rakazo_api_health::auth::AuthClient;
+use rakazo_api_health::availability::{AvailabilityState, OwnedItems};
 use rakazo_api_health::claims::ClaimsState;
 use rakazo_api_health::config::Config;
 use rakazo_api_health::db::Database;
 use rakazo_api_health::degraded::Degraded;
 use rakazo_api_health::health::HealthState;
 use rakazo_api_health::presets::PresetsState;
+use rakazo_api_health::rls::rls_bypass_key;
 use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
@@ -69,13 +71,14 @@ where
 async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>> {
     let check = parse_arguments(arguments)?;
     let config = Config::from_env()?;
+    let database = Database::new(&config)?;
     let presets = presets_state(&config)?;
+    let availability = availability_state(&config, &database)?;
     if check {
         emit_line(&json!({ "event": "check", "ok": true }).to_string());
         return Ok(());
     }
 
-    let database = Database::new(&config)?;
     let degraded = Degraded::new(&config.internal_health_url())?;
     // Registered before listening, so a supervisor that sends SIGTERM on the listening line
     // cannot hit the default disposition.
@@ -88,7 +91,7 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
     emit_line(&json!({ "event": "listening", "address": address.to_string() }).to_string());
     axum::serve(
         listener,
-        rakazo_api_health::router_with_presets(state, claims, presets),
+        rakazo_api_health::router_with_routes(state, claims, presets, availability),
     )
     .with_graceful_shutdown(termination)
     .await?;
@@ -102,6 +105,20 @@ fn presets_state(config: &Config) -> Result<Option<PresetsState>, Box<dyn std::e
     };
     let auth = AuthClient::new(config.internal_session_url(), token)?;
     Ok(Some(PresetsState::new(auth, config)?))
+}
+
+/// The availability-items route mounts with the same token and reuses the shared pool. The bypass
+/// key is derived here and lives only in the route's loader.
+fn availability_state(
+    config: &Config,
+    database: &Database,
+) -> Result<Option<AvailabilityState>, Box<dyn std::error::Error>> {
+    let Some(token) = config.auth_sidecar_token.clone() else {
+        return Ok(None);
+    };
+    let auth = AuthClient::new(config.internal_session_url(), token)?;
+    let items = OwnedItems::from_pool(database.pool(), rls_bypass_key(&config.database_url));
+    Ok(Some(AvailabilityState::new(auth, config, items)?))
 }
 
 fn emit_line(line: &str) {

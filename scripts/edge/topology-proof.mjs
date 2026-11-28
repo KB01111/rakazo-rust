@@ -16,6 +16,7 @@ import {
   pumpSse,
   zipEntryCount,
 } from "./edge-proof-helpers.mjs";
+import { proveAvailabilityItems } from "./topology-availability.mjs";
 import { cookieNames, proveSourcePresets } from "./topology-presets.mjs";
 
 const EDGE = (process.env.EDGE_BASE_URL ?? "http://edge:3100").replace(/\/+$/, "");
@@ -383,6 +384,24 @@ async function main() {
   assert(typeof me.spaceId === "string" && me.spaceId.length > 0, "me returned no spaceId");
   const space = { "x-rakazo-space-id": me.spaceId };
   report.steps.rpc = { procedure: "me", email: me.email, userId: me.userId, spaceId: me.spaceId };
+
+  // 2b. The exact authenticated availability target is Rust; a second space and two owned items
+  // make availability and isolation observable. Every other form stays on Node.
+  mark("availability");
+  const secondSpace = await rpc("spaces/create", { name: "Topology Second Space" }, space);
+  report.steps.availability = await proveAvailabilityItems({
+    api: API,
+    edge: EDGE,
+    origin: ORIGIN,
+    cookieHeader,
+    cookies,
+    assert,
+    rememberCookies,
+    userId: me.userId,
+    spaceId: me.spaceId,
+    secondSpaceId: secondSpace.id,
+    databaseUrl: process.env.DATABASE_URL,
+  });
 
   // 3. SSE: first frame quickly, then live preference signals.
   mark("stream");

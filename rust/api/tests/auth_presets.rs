@@ -177,7 +177,8 @@ async fn session_returns_the_actor_and_preserves_sidecar_headers() {
     assert_eq!(
         reply.outcome,
         SessionOutcome::Actor {
-            session_id: "session-1".to_string()
+            session_id: "session-1".to_string(),
+            user_id: "user-1".to_string(),
         }
     );
     assert_eq!(
@@ -309,7 +310,8 @@ async fn session_forwards_only_the_client_header_allowlist() {
     assert_eq!(
         reply.outcome,
         SessionOutcome::Actor {
-            session_id: "session-1".to_string()
+            session_id: "session-1".to_string(),
+            user_id: "user-1".to_string(),
         }
     );
 
@@ -502,7 +504,7 @@ async fn router_without_a_sidecar_token_does_not_mount_the_route() {
         Arc::new(Degraded::new(&Url::parse("http://127.0.0.1:1").unwrap()).unwrap()),
     );
     let claims = ClaimsState::new(Claims::new(|| async { Ok(Vec::new()) }));
-    let app = rakazo_api_health::router_with_presets(health, claims, None);
+    let app = rakazo_api_health::router_with_routes(health, claims, None, None);
     let server = TestServer::start(app).await;
 
     let response = post(&server.base, SOURCE_PRESETS_PATH, &[], Vec::new()).await;

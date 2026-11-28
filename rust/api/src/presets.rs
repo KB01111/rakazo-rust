@@ -9,30 +9,19 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::post;
-use http_body_util::BodyExt;
 use serde::Serialize;
 
-use crate::auth::{
-    AuthClient, RETRY_AFTER_SECONDS, SERVER_BUILD_HEADER, SessionOutcome, SidecarReply,
-};
+use crate::auth::{AuthClient, SessionOutcome};
 use crate::config::{Config, ConfigError, WebOrigin};
+use crate::rpc;
 
 pub const SOURCE_PRESETS_PATH: &str = "/rpc/capabilities/sourcePresets";
 /// oRPC accepts a trailing slash for the same procedure, so the Rust route does too.
 const SOURCE_PRESETS_TRAILING_PATH: &str = "/rpc/capabilities/sourcePresets/";
-
-const JSON: &str = "application/json";
-const UNAUTHORIZED_BODY: &str =
-    r#"{"json":{"defined":false,"code":"UNAUTHORIZED","status":401,"message":"Unauthorized"}}"#;
-const ORIGIN_REFUSED_BODY: &str = r#"{"error":"Request origin is not allowed."}"#;
-const CLIENT_UPDATE_BODY: &str = r#"{"json":{"defined":false,"code":"CLIENT_UPDATE_REQUIRED","status":426,"message":"Update required"}}"#;
-const SERVICE_UNAVAILABLE_BODY: &str = r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#;
-const INTERNAL_SERVER_ERROR_BODY: &str = r#"{"json":{"defined":false,"code":"INTERNAL_SERVER_ERROR","status":500,"message":"Internal server error"}}"#;
 
 /// One remote MCP service offered as a one-step source. Field order is Node's schema order.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -125,7 +114,7 @@ impl PresetsState {
         Self::with_web_origin(
             auth,
             config.web_origin.clone(),
-            config.presets_body_limit(),
+            config.rpc_body_limit(),
             config.max_upload_size_mib(),
         )
     }
@@ -146,10 +135,7 @@ impl PresetsState {
         upload_mib: u64,
     ) -> Result<Self, ConfigError> {
         let presets_body = source_presets_body().map_err(|_| ConfigError::PresetsBody)?;
-        let too_large_body = format!(
-            r#"{{"error":"Request body is too large. Upload limit: {upload_mib} MiB per file."}}"#
-        )
-        .into_bytes();
+        let too_large_body = rpc::too_large_body(upload_mib);
         Ok(Self {
             auth: Arc::new(auth),
             web_origin,
@@ -171,130 +157,18 @@ pub fn router(state: PresetsState) -> Router {
 async fn source_presets_route(State(state): State<PresetsState>, request: Request) -> Response {
     let incoming = request.headers().clone();
     let reply = state.auth.session(&incoming).await;
-    let mut response = match reply.outcome {
+    let mut response = match &reply.outcome {
         SessionOutcome::Actor { .. } => {
-            if request_too_large(&state, request).await {
-                json_response(StatusCode::PAYLOAD_TOO_LARGE, &state.too_large_body)
+            if rpc::request_too_large(request, state.body_limit).await {
+                rpc::json_response(StatusCode::PAYLOAD_TOO_LARGE, &state.too_large_body)
             } else {
-                json_response(StatusCode::OK, &state.presets_body)
+                rpc::json_response(StatusCode::OK, &state.presets_body)
             }
         }
-        SessionOutcome::Anonymous => {
-            json_response(StatusCode::UNAUTHORIZED, UNAUTHORIZED_BODY.as_bytes())
-        }
-        SessionOutcome::OriginRefused => {
-            json_response(StatusCode::FORBIDDEN, ORIGIN_REFUSED_BODY.as_bytes())
-        }
-        SessionOutcome::ClientUpdate => {
-            json_response(StatusCode::UPGRADE_REQUIRED, CLIENT_UPDATE_BODY.as_bytes())
-        }
-        SessionOutcome::Unavailable => {
-            let mut response = json_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                SERVICE_UNAVAILABLE_BODY.as_bytes(),
-            );
-            let retry_after = reply
-                .retry_after
-                .clone()
-                .unwrap_or_else(|| HeaderValue::from_static(RETRY_AFTER_SECONDS));
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, retry_after);
-            response
-        }
-        SessionOutcome::ServerError => json_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            INTERNAL_SERVER_ERROR_BODY.as_bytes(),
-        ),
+        outcome => rpc::refusal(outcome, &reply),
     };
-    decorate(&mut response, &state, &incoming, &reply);
+    rpc::decorate(&mut response, &state.web_origin, &incoming, &reply);
     response
-}
-
-fn json_response(status: StatusCode, body: &[u8]) -> Response {
-    let mut response = Response::new(Body::from(body.to_vec()));
-    *response.status_mut() = status;
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(JSON));
-    response
-}
-
-/// Preserves Node's CORS, no-store, build, and renewal-cookie headers on every outcome.
-fn decorate(
-    response: &mut Response,
-    state: &PresetsState,
-    incoming: &HeaderMap,
-    reply: &SidecarReply,
-) {
-    let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Some(origin) = cors_origin(&state.web_origin, incoming) {
-        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
-    }
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
-        HeaderValue::from_static("true"),
-    );
-    headers.insert(
-        header::ACCESS_CONTROL_EXPOSE_HEADERS,
-        HeaderValue::from_static(SERVER_BUILD_HEADER),
-    );
-    headers.append(header::VARY, HeaderValue::from_static("Origin"));
-    if let Some(build) = reply.build.as_ref() {
-        headers.insert(SERVER_BUILD_HEADER, build.clone());
-    }
-    for cookie in &reply.set_cookies {
-        headers.append(header::SET_COOKIE, cookie.clone());
-    }
-}
-
-/// Node's CORS origin rule for this deployment's web client and native app shell.
-fn cors_origin(web_origin: &WebOrigin, incoming: &HeaderMap) -> Option<HeaderValue> {
-    match incoming.get(header::ORIGIN) {
-        None => HeaderValue::from_str(web_origin.configured()).ok(),
-        Some(origin) => {
-            let origin = origin.to_str().ok()?;
-            web_origin
-                .accepts(origin)
-                .then(|| HeaderValue::from_str(origin).ok())
-                .flatten()
-        }
-    }
-}
-
-/// Counts the request body without keeping it. Node checks the same ceiling only after the
-/// session is valid, so a signed-out oversized request is still a 401.
-async fn request_too_large(state: &PresetsState, request: Request) -> bool {
-    if let Some(value) = request.headers().get(header::CONTENT_LENGTH) {
-        let Ok(text) = value.to_str() else {
-            return true;
-        };
-        if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-            return true;
-        }
-        match text.parse::<u64>() {
-            Ok(size) if size <= state.body_limit => {}
-            _ => return true,
-        }
-    }
-
-    let mut body = request.into_body();
-    let mut size = 0u64;
-    loop {
-        match body.frame().await {
-            Some(Ok(frame)) => {
-                if let Some(data) = frame.data_ref() {
-                    size = size.saturating_add(data.len() as u64);
-                    if size > state.body_limit {
-                        return true;
-                    }
-                }
-            }
-            Some(Err(_)) => return true,
-            None => return false,
-        }
-    }
 }
 
 async fn not_found() -> StatusCode {

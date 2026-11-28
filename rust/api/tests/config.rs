@@ -62,7 +62,7 @@ fn optional_values_take_their_defaults() {
         config.internal_session_url().as_str(),
         "http://api:3100/internal/auth/session"
     );
-    assert_eq!(config.presets_body_limit(), 16 * 1024 * 1024);
+    assert_eq!(config.rpc_body_limit(), 16 * 1024 * 1024);
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn auth_sidecar_configuration_is_optional_and_validated() {
     assert_eq!(config.web_origin.configured(), "https://app.example.test");
     assert_eq!(config.max_upload_size_bytes, 25 * 1024 * 1024);
     let encoded = (25u64 * 1024 * 1024).div_ceil(3) * 4 + 1024 * 1024;
-    assert_eq!(config.presets_body_limit(), encoded.max(16 * 1024 * 1024));
+    assert_eq!(config.rpc_body_limit(), encoded.max(16 * 1024 * 1024));
 
     let blank = values(&[(AUTH_SIDECAR_TOKEN_ENV, "   ")]);
     let mut input = valid();

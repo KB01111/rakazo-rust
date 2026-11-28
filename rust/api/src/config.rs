@@ -261,7 +261,7 @@ impl Config {
 
     /// Node's signed-in RPC body ceiling: at least 16 MiB, or the base64 expansion of the upload
     /// limit plus a MiB for the envelope.
-    pub fn presets_body_limit(&self) -> u64 {
+    pub fn rpc_body_limit(&self) -> u64 {
         self.max_upload_size_bytes
             .div_ceil(3)
             .saturating_mul(4)
