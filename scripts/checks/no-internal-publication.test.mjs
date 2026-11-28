@@ -1,25 +1,35 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-const CADDYFILES = [
-  "infra/compose/Caddyfile.prod",
-  "infra/compose/Caddyfile.cloudflare.example",
-  "docs/examples/kubernetes/Caddyfile.edge.example",
-];
+/** Every Caddyfile in the repository, not only the ones known today. */
+const CADDYFILES = globSync("**/Caddyfile*", {
+  cwd: root,
+  exclude: ["**/node_modules/**", "**/.git/**"],
+}).sort();
 
-/** Whether a path matcher would publish the API's private `/internal` routes. */
-function publishesInternal(source) {
+/**
+ * `/internal` path tokens in executable Caddyfile lines, whatever directive carries them. A
+ * token is normalized for surrounding matcher punctuation (`(`, quotes, `^`) so a regexp or an
+ * inline matcher cannot hide the path.
+ */
+function internalPublications(source) {
   const hits = [];
   for (const [index, raw] of source.split("\n").entries()) {
-    const line = raw.replace(/#.*$/, "");
-    if (!/\b(?:path|path_regexp)\b/.test(line)) continue;
-    for (const token of line.match(/\/[^\s{}]+/g) ?? []) {
-      if (token === "/internal" || token.startsWith("/internal/")) {
+    const line = raw.replace(/(^|\s)#.*$/, "");
+    if (!line.trim()) continue;
+    for (const token of line.split(/[\s,]+/)) {
+      const value = token.replace(/^[("'`{[\]:=^]+/, "").replace(/[)"'`}\];]+$/, "");
+      if (
+        value === "/internal" ||
+        value.startsWith("/internal/") ||
+        value === "/internal*" ||
+        value.startsWith("/internal*")
+      ) {
         hits.push(`${index + 1}: ${raw.trim()}`);
       }
     }
@@ -28,15 +38,18 @@ function publishesInternal(source) {
 }
 
 test("no Caddyfile publishes the API's /internal routes", () => {
+  assert.ok(CADDYFILES.length > 0, "the check must find at least one Caddyfile");
   const hits = CADDYFILES.flatMap((file) =>
-    publishesInternal(readFileSync(path.join(root, file), "utf8")).map((hit) => `${file} ${hit}`),
+    internalPublications(readFileSync(path.join(root, file), "utf8")).map(
+      (hit) => `${file} ${hit}`,
+    ),
   );
   assert.deepEqual(
     hits,
     [],
     "The API's /internal routes are for operators and the auth sidecar on the deployment's own " +
-      "network. Keep them off every public Caddy matcher; a browser or a proxy must never reach " +
-      "them through the edge.",
+      "network. Keep them off every Caddy matcher, handle, route or proxy; a browser or a proxy " +
+      "must never reach them through the edge.",
   );
 });
 
@@ -46,11 +59,17 @@ test("the check rejects every /internal matcher spelling", () => {
     "@api path /internal/health",
     "@internal path /internal",
     "path_regexp internal ^/internal/",
+    "handle /internal/*",
+    "handle_path /internal/*",
+    "reverse_proxy /internal/* api:3000",
+    "route /internal/*",
+    "/internal*",
   ]) {
-    assert.equal(publishesInternal(source).length, 1, source);
+    assert.equal(internalPublications(source).length, 1, source);
   }
-  assert.deepEqual(publishesInternal("@api path /health /api/* /rpc/*"), []);
-  assert.deepEqual(publishesInternal("# /internal is denied by the edge"), []);
+  assert.deepEqual(internalPublications("@api path /health /api/* /rpc/*"), []);
+  assert.deepEqual(internalPublications("# handle /internal/*"), []);
+  assert.deepEqual(internalPublications("@api path /internals"), []);
 });
 
 test("the Rust edge keeps denying /internal before it selects an upstream", () => {

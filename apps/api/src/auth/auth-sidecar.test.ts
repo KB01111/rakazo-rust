@@ -77,9 +77,14 @@ describe("auth sidecar guard", () => {
     expect((await call(app(), { "transfer-encoding": "chunked" })).status).toBe(404);
   });
 
-  it("answers a wrong method with 404", async () => {
-    expect((await call(app(), {}, { method: "GET" })).status).toBe(404);
-    expect((await call(app(), {}, { method: "PUT" })).status).toBe(404);
+  it("answers every non-POST method with the same empty guarded 404", async () => {
+    for (const method of ["GET", "PUT", "HEAD"]) {
+      const response = await call(app({ webBuild: "20261022093015" }), {}, { method });
+      expect(response.status, method).toBe(404);
+      expect(await response.text(), method).toBe("");
+      expect(response.headers.get("cache-control"), method).toBe("no-store");
+      expect(response.headers.get(SERVER_BUILD_HEADER), method).toBe("20261022093015");
+    }
   });
 
   it("answers a public peer with 404 and allows an in-process or private peer", async () => {

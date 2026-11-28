@@ -72,6 +72,6 @@ export const SESSIONLESS_ROUTES: Readonly<Record<string, string>> = {
   "GET /ready": "public: readiness, no deployment details",
   "GET /internal/health":
     "operators on the deployment's own network: 404 for a public or proxy-forwarded caller",
-  "POST /internal/auth/session":
-    "the auth sidecar's dedicated bearer token, on a private peer with no forwarding headers",
+  "ALL /internal/auth/session":
+    "the auth sidecar's dedicated bearer token, on a private peer; any method but POST is 404",
 };

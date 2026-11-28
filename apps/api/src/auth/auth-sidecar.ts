@@ -52,7 +52,9 @@ export function authSidecarRoutes(options: AuthSidecarOptions): Hono {
     getLogger().error("auth sidecar request failed", error);
     return c.json({ refusal: "error" }, 500);
   });
-  app.post(AUTH_SIDECAR_PATH, async (c) => {
+  // Every method enters the guard so a probe or a wrong method gets the same empty, no-store
+  // 404 with the build header instead of Hono's default body.
+  app.all(AUTH_SIDECAR_PATH, async (c) => {
     setSidecarHeaders(c, options.webBuild);
     if (!isAuthSidecarRequest(c, options.token)) return c.body(null, 404);
     // Before any client-controlled state is read: an outdated client updates first.

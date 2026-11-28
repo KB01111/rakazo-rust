@@ -3,8 +3,9 @@
 ## Status
 
 Task 1 is implemented on `rust-migration`: the dedicated token, shared private-peer guard, guarded
-`POST /internal/auth/session` handler, environment mount, raw-route review entry, and the
-`/internal` publication check. No Rust code, edge route, topology wiring, production
+`/internal/auth/session` handler (the path is registered for every method, so a non-POST enters the
+guard and gets the same empty 404), environment mount, `ALL /internal/auth/session` raw-route review
+entry, and the `/internal` publication check. No Rust code, edge route, topology wiring, production
 Compose/Caddy/deploy/health change, or vendor-specific auth code was added. Evidence is in
 `.superpowers/sdd/auth-sidecar/task-1-report.md`.
 
