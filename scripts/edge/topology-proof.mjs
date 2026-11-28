@@ -1,0 +1,574 @@
+// Edge topology proof. Run inside the Compose API container with Node 24:
+//   docker compose -p <project> -f infra/compose/docker-compose.topology.yml \
+//     exec -T api node --input-type=module - < scripts/edge/topology-proof.mjs
+//
+// The script talks only to the Rust edge and uses synthetic data. It never prints the session
+// cookie or the device bearer token.
+import { createHash, randomBytes } from "node:crypto";
+import { request as httpRequest } from "node:http";
+
+const EDGE = (process.env.EDGE_BASE_URL ?? "http://edge:3100").replace(/\/+$/, "");
+const configuredOrigin = process.env.BETTER_AUTH_URL ?? process.env.WEB_ORIGIN ?? "";
+if (!configuredOrigin) throw new Error("BETTER_AUTH_URL or WEB_ORIGIN is required");
+const ORIGIN = new URL(configuredOrigin).origin;
+if (!EDGE.startsWith("http://")) throw new Error(`EDGE_BASE_URL must be http:// (got ${EDGE})`);
+
+const cookies = new Map();
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const assert = (condition, message) => {
+  if (!condition) throw new Error(message);
+};
+const cookieNames = (list) => list.map((value) => value.split("=")[0]);
+
+function rememberCookies(response) {
+  const list =
+    typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
+  for (const raw of list) {
+    const [pair, ...attributes] = raw.split(";");
+    const equals = pair.indexOf("=");
+    if (equals <= 0) continue;
+    const name = pair.slice(0, equals).trim();
+    const value = pair.slice(equals + 1).trim();
+    const expired = attributes.some((attribute) => /^\s*max-age=0\s*$/i.test(attribute));
+    if (expired || value === "") cookies.delete(name);
+    else cookies.set(name, value);
+  }
+  return list;
+}
+
+const cookieHeader = () => [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+
+async function post(path, body, headers = {}) {
+  const response = await fetch(`${EDGE}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  const setCookies = rememberCookies(response);
+  const text = await response.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = undefined;
+  }
+  return { response, setCookies, text, json };
+}
+
+async function waitForEdge() {
+  const deadline = Date.now() + 30_000;
+  let last = "no attempt";
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${EDGE}/health`);
+      if (response.ok) return;
+      last = `HTTP ${response.status}`;
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
+    }
+    await delay(250);
+  }
+  throw new Error(`edge did not answer GET /health: ${last}`);
+}
+
+async function rpc(procedure, input, headers = {}) {
+  const { response, text, json } = await post(
+    `/rpc/${procedure}`,
+    input === undefined ? {} : { json: input },
+    { origin: ORIGIN, cookie: cookieHeader(), ...headers },
+  );
+  assert(
+    response.status === 200,
+    `rpc ${procedure} answered ${response.status}: ${text.slice(0, 500)}`,
+  );
+  assert(
+    json && Object.hasOwn(json, "json"),
+    `rpc ${procedure} reply is not {json}: ${text.slice(0, 500)}`,
+  );
+  return json.json;
+}
+
+function createEventQueue() {
+  const items = [];
+  let waiters = [];
+  return {
+    push(item) {
+      items.push(item);
+      const pending = waiters;
+      waiters = [];
+      for (const wake of pending) wake();
+    },
+    drain() {
+      items.length = 0;
+    },
+    async next(timeoutMs) {
+      if (items.length) return items.shift();
+      return new Promise((resolve, reject) => {
+        let wake;
+        const timer = setTimeout(() => {
+          waiters = waiters.filter((candidate) => candidate !== wake);
+          reject(new Error("timed out waiting for an SSE frame"));
+        }, timeoutMs);
+        wake = () => {
+          clearTimeout(timer);
+          resolve(items.shift());
+        };
+        waiters.push(wake);
+      });
+    },
+  };
+}
+
+async function pumpSse(response, queue, controller) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      for (;;) {
+        const boundary = buffer.indexOf("\n\n");
+        if (boundary < 0) break;
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const data = block
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+          .join("\n");
+        if (!data) continue;
+        try {
+          queue.push(JSON.parse(data));
+        } catch {
+          // An unparseable frame is not a signal.
+        }
+      }
+    }
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    throw error;
+  }
+}
+
+function httpUpgrade(path, options = {}) {
+  const method = options.method ?? "GET";
+  const headers = options.headers ?? {};
+  return new Promise((resolve, reject) => {
+    const key = randomBytes(16).toString("base64");
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      callback(value);
+    };
+    const request = httpRequest({
+      host: new URL(EDGE).hostname,
+      port: Number(new URL(EDGE).port || 80),
+      path,
+      method,
+      agent: false,
+      headers: {
+        Connection: "Upgrade",
+        Upgrade: "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": key,
+        ...headers,
+      },
+    });
+    request.setTimeout(5_000, () =>
+      request.destroy(new Error(`upgrade timed out: ${method} ${path}`)),
+    );
+    request.on("error", (error) => finish(reject, error));
+    request.on("upgrade", (response, socket, head) => {
+      const expected = createHash("sha1")
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest("base64");
+      finish(resolve, {
+        status: response.statusCode,
+        headers: response.headers,
+        socket,
+        head,
+        expected,
+      });
+    });
+    request.on("response", (response) => {
+      let body = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => {
+        body += chunk;
+      });
+      response.on("end", () =>
+        finish(resolve, { status: response.statusCode, headers: response.headers, body }),
+      );
+      response.on("error", (error) => finish(reject, error));
+    });
+    request.end();
+  });
+}
+
+function pingPong(socket, payload, timeoutMs = 3_000) {
+  return new Promise((resolve, reject) => {
+    const mask = randomBytes(4);
+    const frame = Buffer.alloc(2 + 4 + payload.length);
+    frame[0] = 0x89;
+    frame[1] = 0x80 | payload.length;
+    mask.copy(frame, 2);
+    for (let index = 0; index < payload.length; index += 1) {
+      frame[6 + index] = payload[index] ^ mask[index % 4];
+    }
+    let buffered = Buffer.alloc(0);
+    const onData = (chunk) => {
+      buffered = Buffer.concat([buffered, chunk]);
+      while (buffered.length >= 2) {
+        const opcode = buffered[0] & 0x0f;
+        const masked = (buffered[1] & 0x80) !== 0;
+        let length = buffered[1] & 0x7f;
+        let offset = 2;
+        if (length === 126) {
+          if (buffered.length < 4) return;
+          length = buffered.readUInt16BE(2);
+          offset = 4;
+        } else if (length === 127) {
+          if (buffered.length < 10) return;
+          length = Number(buffered.readBigUInt64BE(2));
+          offset = 10;
+        }
+        let maskKey;
+        if (masked) {
+          if (buffered.length < offset + 4) return;
+          maskKey = buffered.subarray(offset, offset + 4);
+          offset += 4;
+        }
+        if (buffered.length < offset + length) return;
+        const data = Buffer.from(buffered.subarray(offset, offset + length));
+        if (masked && maskKey) {
+          for (let index = 0; index < data.length; index += 1) {
+            data[index] ^= maskKey[index % 4];
+          }
+        }
+        buffered = buffered.subarray(offset + length);
+        if (opcode === 0x0a) {
+          clearTimeout(timer);
+          socket.off("data", onData);
+          resolve(data.toString());
+          return;
+        }
+        if (opcode === 0x08) {
+          clearTimeout(timer);
+          socket.off("data", onData);
+          reject(new Error("socket closed before pong"));
+          return;
+        }
+      }
+    };
+    const timer = setTimeout(() => {
+      socket.off("data", onData);
+      reject(new Error("no pong from the device socket"));
+    }, timeoutMs);
+    socket.on("data", onData);
+    socket.write(frame);
+  });
+}
+
+function zipEntryCount(bytes) {
+  const eocd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (eocd < 0 || eocd + 22 > bytes.length) return 0;
+  return bytes.readUInt16LE(eocd + 10);
+}
+
+async function main() {
+  await waitForEdge();
+  const report = { edge: EDGE, origin: ORIGIN, steps: {} };
+
+  // 1. Signup through the edge. The Set-Cookie must survive and be accepted back.
+  const email = `edge-proof-${Date.now()}-${randomBytes(4).toString("hex")}@rakazo.test`;
+  const signup = await post(
+    "/api/auth/sign-up/email",
+    { email, password: "password12", name: "Edge Proof" },
+    { origin: ORIGIN },
+  );
+  assert(
+    signup.response.status === 200,
+    `signup answered ${signup.response.status}: ${signup.text.slice(0, 500)}`,
+  );
+  assert(signup.setCookies.length >= 1, "signup returned no Set-Cookie through the edge");
+  const sessionCookie = signup.setCookies.find((value) =>
+    /^(?:__Secure-)?better-auth\.session_token=/.test(value),
+  );
+  assert(
+    sessionCookie,
+    `no session_token Set-Cookie; saw ${cookieNames(signup.setCookies).join(", ")}`,
+  );
+  assert(/;\s*httponly/i.test(sessionCookie), "session cookie is not HttpOnly");
+  assert(/;\s*path=\//i.test(sessionCookie), "session cookie path is not /");
+  assert(/;\s*samesite=lax/i.test(sessionCookie), "session cookie SameSite is not Lax");
+  assert(cookieHeader().includes("session_token="), "cookie jar does not hold the session cookie");
+  report.steps.signup = {
+    status: 200,
+    setCookieCount: signup.setCookies.length,
+    cookieNames: cookieNames(signup.setCookies),
+    httpOnly: true,
+  };
+
+  // 2. One RPC through the edge with the cookie from step 1.
+  const me = await rpc("me");
+  assert(me.email === email, `me returned ${me.email}, expected ${email}`);
+  assert(typeof me.userId === "string" && me.userId.length > 0, "me returned no userId");
+  assert(typeof me.spaceId === "string" && me.spaceId.length > 0, "me returned no spaceId");
+  const space = { "x-rakazo-space-id": me.spaceId };
+  report.steps.rpc = { procedure: "me", email: me.email, userId: me.userId, spaceId: me.spaceId };
+
+  // 3. SSE: first frame quickly, then live preference signals.
+  const stream = await fetch(`${EDGE}/rpc/notifications/subscribe`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "text/event-stream",
+      origin: ORIGIN,
+      cookie: cookieHeader(),
+      ...space,
+    },
+    body: "{}",
+  });
+  assert(
+    stream.status === 200,
+    `notifications/subscribe answered ${stream.status}: ${(await stream.text()).slice(0, 500)}`,
+  );
+  assert(
+    (stream.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+    `stream content-type is ${stream.headers.get("content-type")}`,
+  );
+  const queue = createEventQueue();
+  const controller = new AbortController();
+  const pump = pumpSse(stream, queue, controller);
+  const startedAt = Date.now();
+  const first = await queue.next(3_000);
+  const firstFrameMs = Date.now() - startedAt;
+  assert(
+    typeof first.type === "string",
+    `first stream frame has no type: ${JSON.stringify(first)}`,
+  );
+  const initialTypes = new Set([first.type]);
+  const quiet = Date.now() + 750;
+  while (Date.now() < quiet) {
+    try {
+      initialTypes.add((await queue.next(Math.max(1, quiet - Date.now()))).type);
+    } catch {
+      break;
+    }
+  }
+  queue.drain();
+  const live = [];
+  for (const value of [true, false]) {
+    await rpc("preferences/update", { chatPreferences: { streamReplies: value } }, space);
+    const deadline = Date.now() + 5_000;
+    let frame;
+    while (Date.now() < deadline) {
+      try {
+        const next = await queue.next(Math.max(1, deadline - Date.now()));
+        if (next.type === "preferences") {
+          frame = next;
+          break;
+        }
+      } catch {
+        break;
+      }
+    }
+    assert(frame, `no live preferences frame after preferences/update (${value})`);
+    live.push(frame.type);
+  }
+  controller.abort();
+  await pump.catch(() => undefined);
+  const afterAbort = await fetch(`${EDGE}/health`);
+  assert(afterAbort.ok, `edge /health failed after the stream abort: ${afterAbort.status}`);
+  report.steps.stream = {
+    firstFrameMs,
+    initialTypes: [...initialTypes].sort(),
+    liveFrames: live.length,
+    afterAbort: 200,
+  };
+
+  // 4. ZIP export: confirm identity, issue the one-time token, fetch the zip token-only.
+  const confirmation = await post(
+    "/api/auth/confirm-identity",
+    { password: "password12" },
+    { origin: ORIGIN, cookie: cookieHeader() },
+  );
+  assert(
+    confirmation.response.status === 200 && confirmation.json?.success === true,
+    `confirm-identity answered ${confirmation.response.status}: ${confirmation.text.slice(0, 500)}`,
+  );
+  const exported = await rpc("export/accountToken", undefined, space);
+  assert(
+    typeof exported.token === "string" && exported.token.length >= 20,
+    "export/accountToken returned no token",
+  );
+  const zipResponse = await fetch(
+    `${EDGE}/api/account/export?token=${encodeURIComponent(exported.token)}`,
+    { redirect: "manual" },
+  );
+  assert(zipResponse.status === 200, `account export answered ${zipResponse.status}`);
+  const type = zipResponse.headers.get("content-type") ?? "";
+  const disposition = zipResponse.headers.get("content-disposition") ?? "";
+  const cache = zipResponse.headers.get("cache-control") ?? "";
+  const bytes = Buffer.from(await zipResponse.arrayBuffer());
+  assert(type === "application/zip", `export content-type is ${type}`);
+  assert(
+    /^attachment; filename="rakazo-export-\d{4}-\d{2}-\d{2}\.zip"$/.test(disposition),
+    `export disposition is ${disposition}`,
+  );
+  assert(/no-store/i.test(cache), `export cache-control is ${cache}`);
+  assert(
+    bytes.length > 22 &&
+      bytes[0] === 0x50 &&
+      bytes[1] === 0x4b &&
+      bytes[2] === 0x03 &&
+      bytes[3] === 0x04,
+    "export is not a zip",
+  );
+  assert(bytes.includes(Buffer.from("manifest.json")), "zip has no manifest.json");
+  const entries = zipEntryCount(bytes);
+  assert(entries > 0, `zip central directory has ${entries} entries`);
+  report.steps.export = { bytes: bytes.length, entries, type, disposition };
+
+  // 5. Pair a device, then tunnel the exact upgrade and carry a ping/pong.
+  const pair = await post(
+    "/api/devices/pair",
+    { name: "Edge Proof", platform: "linux" },
+    { origin: ORIGIN, cookie: cookieHeader() },
+  );
+  assert(
+    pair.response.status === 201,
+    `device pair answered ${pair.response.status}: ${pair.text.slice(0, 500)}`,
+  );
+  assert(pair.json && pair.json.userId === me.userId, "device pair returned another user");
+  assert(/^[a-f0-9]{64}$/.test(pair.json.token), "device token is not 64 hex");
+  const device = pair.json;
+
+  const plain = await fetch(`${EDGE}/api/devices/connect`);
+  assert(
+    plain.status === 426,
+    `plain GET /api/devices/connect answered ${plain.status}, expected 426`,
+  );
+
+  const socket = await httpUpgrade("/api/devices/connect", {
+    headers: { authorization: `Bearer ${device.token}` },
+  });
+  assert(socket.status === 101, `device upgrade answered ${socket.status}, expected 101`);
+  assert(
+    String(socket.headers.upgrade ?? "").toLowerCase() === "websocket",
+    `upgrade header is ${socket.headers.upgrade}`,
+  );
+  assert(
+    /upgrade/i.test(String(socket.headers.connection ?? "")),
+    `connection header is ${socket.headers.connection}`,
+  );
+  assert(
+    socket.headers["sec-websocket-accept"] === socket.expected,
+    "sec-websocket-accept mismatch",
+  );
+  const pong = await pingPong(socket.socket, Buffer.from("edge-proof"));
+  assert(pong === "edge-proof", `pong was ${JSON.stringify(pong)}`);
+  socket.socket.destroy();
+
+  const unknown = await httpUpgrade("/api/devices/connect", {
+    headers: { authorization: `Bearer ${"c".repeat(64)}` },
+  });
+  assert(unknown.status === 401, `unknown device token answered ${unknown.status}, expected 401`);
+  assert(
+    !("x-rakazo-device-revoked" in unknown.headers),
+    "unknown token unexpectedly carries a revocation reason",
+  );
+
+  const extra = await httpUpgrade("/api/devices/connect/extra", {
+    headers: { authorization: `Bearer ${device.token}` },
+  });
+  assert(
+    extra.status === 404,
+    `GET /api/devices/connect/extra answered ${extra.status}, expected 404`,
+  );
+  const trailing = await httpUpgrade("/api/devices/connect/", {
+    headers: { authorization: `Bearer ${device.token}` },
+  });
+  assert(
+    trailing.status === 404,
+    `GET /api/devices/connect/ answered ${trailing.status}, expected 404`,
+  );
+  const wrongMethod = await httpUpgrade("/api/devices/connect", {
+    method: "POST",
+    headers: { authorization: `Bearer ${device.token}` },
+  });
+  assert(
+    wrongMethod.status === 404,
+    `POST /api/devices/connect upgrade answered ${wrongMethod.status}, expected 404`,
+  );
+
+  const internal = await fetch(`${EDGE}/internal/health`);
+  assert(
+    internal.status === 404,
+    `edge /internal/health answered ${internal.status}, expected 404`,
+  );
+  const encodedInternal = await fetch(`${EDGE}/%69nternal/health`);
+  assert(
+    encodedInternal.status === 404,
+    `edge /%69nternal/health answered ${encodedInternal.status}, expected 404`,
+  );
+  const direct = await fetch("http://api:3100/internal/health");
+  const directBody = await direct.json().catch(() => undefined);
+  assert(
+    direct.status === 200 && directBody?.ok === true,
+    `direct /internal/health answered ${direct.status}`,
+  );
+
+  // 6. Ending the sign-in revokes the device; the edge keeps the 401 revocation header.
+  const signOut = await post("/api/auth/sign-out", {}, { origin: ORIGIN, cookie: cookieHeader() });
+  assert(
+    signOut.response.status === 200,
+    `sign-out answered ${signOut.response.status}: ${signOut.text.slice(0, 500)}`,
+  );
+  let revoked;
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    revoked = await httpUpgrade("/api/devices/connect", {
+      headers: { authorization: `Bearer ${device.token}` },
+    });
+    if (revoked.status === 101) revoked.socket.destroy();
+    if (revoked.status === 401 && revoked.headers["x-rakazo-device-revoked"] === "session-ended")
+      break;
+    await delay(200);
+  }
+  assert(revoked.status === 401, `revoked device upgrade answered ${revoked.status}, expected 401`);
+  assert(
+    revoked.headers["x-rakazo-device-revoked"] === "session-ended",
+    `revocation header is ${revoked.headers["x-rakazo-device-revoked"]}`,
+  );
+
+  report.steps.device = {
+    paired: true,
+    upgrade: 101,
+    pong: true,
+    plainGet: 426,
+    unknownToken: 401,
+    extraPath: 404,
+    trailingSlash: 404,
+    wrongMethod: 404,
+    revocationHeader: "session-ended",
+  };
+  report.steps.edge = {
+    internalHealth: 404,
+    encodedInternalHealth: 404,
+    directInternalHealth: 200,
+  };
+  report.ok = true;
+  console.log(JSON.stringify(report, null, 2));
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(
+    `edge topology proof failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
+  );
+  setTimeout(() => process.exit(1), 100);
+}

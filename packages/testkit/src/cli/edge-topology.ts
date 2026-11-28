@@ -1,0 +1,111 @@
+// Reproducible edge-topology gate. It starts the production-shaped Compose stack plus the
+// transport-only Rust edge, then runs scripts/edge/topology-proof.mjs inside a one-off API
+// container. The edge publishes no port, so the proof reaches it over the Compose network.
+//
+// Usage: pnpm test:edge-topology [--keep] [--skip-build]
+//   --skip-build  reuse the topology images already on this machine
+//   --keep        leave the stack and its volumes running; prints the cleanup command
+
+import type { Compose } from "./topology-compose.js";
+import {
+  composeRunner,
+  delay,
+  docker,
+  freePort,
+  removeManagedComputers,
+  topologyComposeFile,
+  waitForApiHealth,
+} from "./topology-compose.js";
+
+const keep = process.argv.includes("--keep");
+const skipBuild = process.argv.includes("--skip-build");
+const project = `rakazo-edge-topology-${process.pid}-${Date.now().toString(36)}`;
+const proofScript = "/app/scripts/edge/topology-proof.mjs";
+
+async function main() {
+  docker(["info", "--format", "{{.ServerVersion}}"]);
+  const port = Number(process.env.TOPOLOGY_API_PORT ?? (await freePort()));
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const env = {
+    ...process.env,
+    TOPOLOGY_API_PORT: String(port),
+    TOPOLOGY_APP_IMAGE: process.env.TOPOLOGY_APP_IMAGE ?? "rakazo/app:topology",
+    TOPOLOGY_COMPUTER_IMAGE: process.env.TOPOLOGY_COMPUTER_IMAGE ?? "rakazo/computer:topology",
+    TOPOLOGY_EDGE_IMAGE: process.env.TOPOLOGY_EDGE_IMAGE ?? "rakazo/edge:topology",
+  };
+  const compose = composeRunner(project, env);
+
+  try {
+    compose([
+      "up",
+      ...(skipBuild ? [] : ["--build"]),
+      "--detach",
+      "postgres",
+      "computer-image",
+      "supervisor",
+      "api",
+      "web",
+      "worker",
+      "edge",
+    ]);
+    await waitForApiHealth(baseUrl, 120_000);
+    await waitForEdgeHealth(compose, 60_000);
+    // The API service one-off carries the API environment and working directory, joins the
+    // Compose network, and publishes no ports.
+    const report = compose(["run", "--rm", "--no-deps", "-T", "api", "node", proofScript], true);
+    process.stdout.write(report);
+  } catch (error) {
+    console.error("\nEdge topology logs:\n");
+    try {
+      console.error(compose(["logs", "--no-color", "--tail", "250"], true));
+    } catch {
+      // Preserve the original failure if log collection also fails.
+    }
+    throw error;
+  } finally {
+    if (keep) {
+      console.log(
+        `Edge topology kept running. Clean up with: docker compose -p ${project} -f ${topologyComposeFile} down -v`,
+      );
+    } else {
+      removeManagedComputers(compose, project);
+      try {
+        compose(["down", "--volumes", "--remove-orphans"]);
+      } catch (error) {
+        console.error(
+          `edge topology cleanup failed: ${error instanceof Error ? error.message : error}`,
+        );
+      }
+    }
+  }
+}
+
+async function waitForEdgeHealth(compose: Compose, timeoutMs: number) {
+  const started = Date.now();
+  let last = "";
+  while (Date.now() - started < timeoutMs) {
+    try {
+      compose(
+        [
+          "exec",
+          "-T",
+          "api",
+          "node",
+          "-e",
+          "fetch('http://edge:3100/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ],
+        true,
+      );
+      return;
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
+    }
+    await delay(500);
+  }
+  throw new Error(`edge did not become healthy: ${last}`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

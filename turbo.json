@@ -1,6 +1,12 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalPassThroughEnv": ["COREPACK_ENABLE_DOWNLOAD_PROMPT", "EDGE_BIN"],
+  "globalPassThroughEnv": [
+    "BETTER_AUTH_URL",
+    "COREPACK_ENABLE_DOWNLOAD_PROMPT",
+    "EDGE_BASE_URL",
+    "EDGE_BIN",
+    "WEB_ORIGIN"
+  ],
   "globalDependencies": ["scripts/build-server.mjs", "tsconfig.base.json"],
   "tasks": {
     "generate": {

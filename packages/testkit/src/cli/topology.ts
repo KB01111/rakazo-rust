@@ -1,11 +1,17 @@
-import { spawnSync } from "node:child_process";
-import { createServer } from "node:net";
-import path from "node:path";
 import type { RunsListOutput, ThreadSnapshot } from "@rakazo/contracts";
 import { isTerminal } from "@rakazo/core";
-import { computerNetworkNameFor } from "@rakazo/sandbox-supervisor/computer-spec";
+import {
+  composeRunner,
+  delay,
+  docker,
+  freePort,
+  isolatedSupervisorNetworks,
+  removeManagedComputers,
+  topologyComposeFile,
+  waitForApiHealth,
+  waitForComposeHealth,
+} from "./topology-compose.js";
 
-const composeFile = path.resolve("infra/compose/docker-compose.topology.yml");
 const keep = process.argv.includes("--keep");
 const skipBuild = process.argv.includes("--skip-build");
 const project = `rakazo-topology-${process.pid}-${Date.now().toString(36)}`;
@@ -20,13 +26,7 @@ async function main() {
     TOPOLOGY_APP_IMAGE: process.env.TOPOLOGY_APP_IMAGE ?? "rakazo/app:topology",
     TOPOLOGY_COMPUTER_IMAGE: process.env.TOPOLOGY_COMPUTER_IMAGE ?? "rakazo/computer:topology",
   };
-  const compose = (args: string[], capture = false) =>
-    command(
-      "docker",
-      ["compose", "--project-name", project, "--file", composeFile, ...args],
-      env,
-      capture,
-    );
+  const compose = composeRunner(project, env);
   let cookie: string | undefined;
   let botId: string | undefined;
 
@@ -42,7 +42,7 @@ async function main() {
       "web",
       "worker",
     ]);
-    await waitForHealth(baseUrl, 120_000);
+    await waitForApiHealth(baseUrl, 120_000);
     await waitForWorker(compose, 60_000);
     await waitForComposeHealth(compose, "web", 60_000);
 
@@ -125,7 +125,7 @@ async function main() {
   } finally {
     if (keep) {
       console.log(
-        `Topology kept running. Clean up with: docker compose -p ${project} -f ${composeFile} down -v`,
+        `Topology kept running. Clean up with: docker compose -p ${project} -f ${topologyComposeFile} down -v`,
       );
     } else {
       if (cookie && botId) {
@@ -193,30 +193,6 @@ async function waitForRun(
   throw new Error(`timed out waiting for run ${runId}`);
 }
 
-async function waitForHealth(baseUrl: string, timeoutMs: number) {
-  const started = Date.now();
-  let last = "";
-  while (Date.now() - started < timeoutMs) {
-    try {
-      const response = await fetch(`${baseUrl}/internal/health`);
-      const body = (await response.json()) as Record<string, unknown>;
-      if (
-        response.ok &&
-        body.jobs === "graphile" &&
-        body.runtime === "scripted" &&
-        body.sandbox === "docker"
-      ) {
-        return;
-      }
-      last = JSON.stringify(body);
-    } catch (error) {
-      last = error instanceof Error ? error.message : String(error);
-    }
-    await delay(500);
-  }
-  throw new Error(`topology API did not become healthy: ${last}`);
-}
-
 async function waitForWorker(
   compose: (args: string[], capture?: boolean) => string,
   timeoutMs: number,
@@ -230,33 +206,6 @@ async function waitForWorker(
     await delay(500);
   }
   throw new Error("Graphile worker did not become ready");
-}
-
-async function waitForComposeHealth(
-  compose: (args: string[], capture?: boolean) => string,
-  service: string,
-  timeoutMs: number,
-) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const containerId = compose(["ps", "--quiet", service], true).trim();
-    if (containerId) {
-      const status = docker([
-        "inspect",
-        containerId,
-        "--format",
-        "{{.State.Health.Status}}",
-      ]).trim();
-      if (status === "healthy") return;
-      if (status === "unhealthy") throw new Error(`${service} became unhealthy`);
-    }
-    await delay(500);
-  }
-  throw new Error(`${service} did not become healthy`);
-}
-
-function docker(args: string[]) {
-  return command("docker", args, process.env, true);
 }
 
 function assertComputerNetworkIsolation(
@@ -304,125 +253,6 @@ function assertComputerNetworkIsolation(
     const peerNames = Object.values(peers).flatMap((peer) => (peer.Name ? [peer.Name] : []));
     throw new Error(`unexpected isolated screen peers: ${JSON.stringify(peerNames)}`);
   }
-}
-
-function isolatedSupervisorNetworks(supervisorId: string, projectName: string): string[] {
-  if (!supervisorId) return [];
-  const networks = JSON.parse(
-    docker(["inspect", supervisorId, "--format", "{{json .NetworkSettings.Networks}}"]),
-  ) as Record<string, unknown>;
-  return Object.keys(networks).filter((name) => name !== `${projectName}_default`);
-}
-
-function removeManagedComputers(
-  compose: (args: string[], capture?: boolean) => string,
-  projectName: string,
-) {
-  try {
-    const supervisorId = compose(["ps", "--quiet", "supervisor"], true).trim();
-    const networks = new Set(isolatedSupervisorNetworks(supervisorId, projectName));
-    // A failed run may provision a computer without ever opening its screen.
-    // Such a network has no supervisor peer; discover it from this disposable
-    // topology's own database, never from unrelated managed host computers.
-    try {
-      const homes = compose(
-        [
-          "exec",
-          "-T",
-          "postgres",
-          "psql",
-          "-U",
-          "rakazo",
-          "-d",
-          "rakazo",
-          "-Atc",
-          'SELECT "homeKey" FROM computers',
-        ],
-        true,
-      );
-      for (const home of homes.split("\n").filter(Boolean)) {
-        networks.add(computerNetworkNameFor(home));
-      }
-    } catch {
-      // The database may not exist yet when Compose startup itself fails.
-    }
-    for (const networkName of networks) {
-      const ids = docker([
-        "ps",
-        "--all",
-        "--quiet",
-        "--filter",
-        `network=${networkName}`,
-        "--filter",
-        "label=rakazo.managed=true",
-      ])
-        .split("\n")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      if (ids.length) docker(["rm", "--force", ...ids]);
-      const networkId = docker([
-        "network",
-        "ls",
-        "--quiet",
-        "--filter",
-        `name=^${networkName}$`,
-      ]).trim();
-      if (!networkId) continue;
-      const peers = JSON.parse(
-        docker(["network", "inspect", networkId, "--format", "{{json .Containers}}"]),
-      ) as Record<string, unknown>;
-      for (const peerId of Object.keys(peers)) {
-        const owner = docker([
-          "inspect",
-          peerId,
-          "--format",
-          '{{index .Config.Labels "com.docker.compose.project"}}',
-        ]).trim();
-        if (owner === projectName) docker(["network", "disconnect", networkId, peerId]);
-      }
-      docker(["network", "rm", networkId]);
-    }
-  } catch (error) {
-    console.error(
-      `managed computer cleanup failed: ${error instanceof Error ? error.message : error}`,
-    );
-  }
-}
-
-function command(commandName: string, args: string[], env: NodeJS.ProcessEnv, capture: boolean) {
-  const result = spawnSync(commandName, args, {
-    env,
-    encoding: "utf8",
-    stdio: capture ? "pipe" : "inherit",
-  });
-  if (result.status !== 0) {
-    const detail = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
-    throw new Error(
-      `${commandName} ${args.join(" ")} exited ${result.status}${detail ? `\n${detail}` : ""}`,
-    );
-  }
-  return result.stdout ?? "";
-}
-
-function freePort() {
-  return new Promise<number>((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        server.close();
-        reject(new Error("could not allocate a topology port"));
-        return;
-      }
-      const { port } = address;
-      server.close((error) => (error ? reject(error) : resolve(port)));
-    });
-  });
-}
-
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 main().catch((error) => {
