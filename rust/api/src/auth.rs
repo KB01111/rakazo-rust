@@ -47,7 +47,11 @@ const FORWARDED_HEADERS: [&str; 5] = [
 /// The public consequence of one sidecar answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SessionOutcome {
-    Actor { session_id: String, user_id: String },
+    Actor {
+        session_id: String,
+        user_id: String,
+        space_id: String,
+    },
     Anonymous,
     OriginRefused,
     ClientUpdate,
@@ -193,6 +197,7 @@ fn parse_session(body: &[u8]) -> Option<SessionOutcome> {
     }
     actor.get("isDeploymentOwner").and_then(Value::as_bool)?;
     let user_id = actor.get("userId").and_then(Value::as_str)?.to_string();
+    let space_id = actor.get("spaceId").and_then(Value::as_str)?.to_string();
     let session_id = object
         .get("sessionId")
         .and_then(Value::as_str)
@@ -200,6 +205,7 @@ fn parse_session(body: &[u8]) -> Option<SessionOutcome> {
     Some(SessionOutcome::Actor {
         session_id: session_id.to_string(),
         user_id,
+        space_id,
     })
 }
 
@@ -217,6 +223,7 @@ mod tests {
             Some(SessionOutcome::Actor {
                 session_id: "session-1".to_string(),
                 user_id: "user-1".to_string(),
+                space_id: "space-1".to_string(),
             })
         );
         assert_eq!(

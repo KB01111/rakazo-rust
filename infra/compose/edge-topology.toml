@@ -13,3 +13,4 @@ health = "http://api-health:3110"
 "GET /api/v1/integration-claims" = { mode = "on", upstream = "health" }
 "POST /rpc/capabilities/sourcePresets" = { mode = "on", upstream = "health" }
 "POST /rpc/availability/items" = { mode = "on", upstream = "health" }
+"POST /rpc/availability/set" = { mode = "on", upstream = "health" }

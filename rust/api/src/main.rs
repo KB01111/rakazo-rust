@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use rakazo_api_health::auth::AuthClient;
 use rakazo_api_health::availability::{AvailabilityState, OwnedItems};
+use rakazo_api_health::availability_set::{AvailabilitySetState, ItemPlacement};
 use rakazo_api_health::claims::ClaimsState;
 use rakazo_api_health::config::Config;
 use rakazo_api_health::db::Database;
@@ -74,6 +75,7 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
     let database = Database::new(&config)?;
     let presets = presets_state(&config)?;
     let availability = availability_state(&config, &database)?;
+    let availability_set = availability_set_state(&config, &database)?;
     if check {
         emit_line(&json!({ "event": "check", "ok": true }).to_string());
         return Ok(());
@@ -91,7 +93,13 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
     emit_line(&json!({ "event": "listening", "address": address.to_string() }).to_string());
     axum::serve(
         listener,
-        rakazo_api_health::router_with_routes(state, claims, presets, availability),
+        rakazo_api_health::router_with_routes(
+            state,
+            claims,
+            presets,
+            availability,
+            availability_set,
+        ),
     )
     .with_graceful_shutdown(termination)
     .await?;
@@ -119,6 +127,19 @@ fn availability_state(
     let auth = AuthClient::new(config.internal_session_url(), token)?;
     let items = OwnedItems::from_pool(database.pool(), rls_bypass_key(&config.database_url));
     Ok(Some(AvailabilityState::new(auth, config, items)?))
+}
+
+/// The availability write route mounts with the same token and shares the pool and bypass key.
+fn availability_set_state(
+    config: &Config,
+    database: &Database,
+) -> Result<Option<AvailabilitySetState>, Box<dyn std::error::Error>> {
+    let Some(token) = config.auth_sidecar_token.clone() else {
+        return Ok(None);
+    };
+    let auth = AuthClient::new(config.internal_session_url(), token)?;
+    let placement = ItemPlacement::from_pool(database.pool(), rls_bypass_key(&config.database_url));
+    Ok(Some(AvailabilitySetState::new(auth, config, placement)?))
 }
 
 fn emit_line(line: &str) {

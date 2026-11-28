@@ -2,9 +2,9 @@
 //!
 //! The edge proxies to the Node API by default. The topology phase adds named upstreams and `on`
 //! routes only for exact raw targets: `GET`/`HEAD` `/health`, `/ready`, and
-//! `/api/v1/integration-claims`, plus the authenticated `POST /rpc/capabilities/sourcePresets` and
-//! `POST /rpc/availability/items`. `shadow` and `canary` still parse but refuse to start, so a
-//! later switch remains a configuration change.
+//! `/api/v1/integration-claims`, plus the authenticated `POST /rpc/capabilities/sourcePresets`,
+//! `POST /rpc/availability/items`, and `POST /rpc/availability/set`. `shadow` and `canary` still
+//! parse but refuse to start, so a later switch remains a configuration change.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -27,13 +27,17 @@ pub const SOURCE_PRESETS_PATH: &str = "/rpc/capabilities/sourcePresets";
 /// The authenticated availability-items route the Rust service owns exactly.
 pub const AVAILABILITY_ITEMS_PATH: &str = "/rpc/availability/items";
 
+/// The authenticated availability-set route the Rust service owns exactly.
+pub const AVAILABILITY_SET_PATH: &str = "/rpc/availability/set";
+
 /// The only paths an `on` route may select.
-const ON_PATHS: [&str; 5] = [
+const ON_PATHS: [&str; 6] = [
     "/health",
     "/ready",
     INTEGRATION_CLAIMS_PATH,
     SOURCE_PRESETS_PATH,
     AVAILABILITY_ITEMS_PATH,
+    AVAILABILITY_SET_PATH,
 ];
 
 pub const LISTEN_ENV: &str = "RAKAZO_EDGE_LISTEN";
@@ -327,16 +331,20 @@ fn validate_on_route(
         Some("on does not accept a wildcard")
     } else {
         match (method, path) {
-            (Some("GET" | "HEAD"), SOURCE_PRESETS_PATH | AVAILABILITY_ITEMS_PATH) => {
-                Some("the authenticated RPC routes are owned only for POST")
-            }
-            (Some("POST"), SOURCE_PRESETS_PATH | AVAILABILITY_ITEMS_PATH) => None,
+            (
+                Some("GET" | "HEAD"),
+                SOURCE_PRESETS_PATH | AVAILABILITY_ITEMS_PATH | AVAILABILITY_SET_PATH,
+            ) => Some("the authenticated RPC routes are owned only for POST"),
+            (
+                Some("POST"),
+                SOURCE_PRESETS_PATH | AVAILABILITY_ITEMS_PATH | AVAILABILITY_SET_PATH,
+            ) => None,
             (Some("GET" | "HEAD"), path) if ON_PATHS.contains(&path) => None,
             (Some("POST"), _) => Some(
-                "POST is owned only for /rpc/capabilities/sourcePresets and /rpc/availability/items",
+                "POST is owned only for /rpc/capabilities/sourcePresets, /rpc/availability/items and /rpc/availability/set",
             ),
             (Some("GET" | "HEAD"), _) => Some(
-                "on is limited to the exact paths /health, /ready, /api/v1/integration-claims, POST /rpc/capabilities/sourcePresets and POST /rpc/availability/items",
+                "on is limited to the exact paths /health, /ready, /api/v1/integration-claims, POST /rpc/capabilities/sourcePresets, POST /rpc/availability/items and POST /rpc/availability/set",
             ),
             (Some(_), _) => Some("on accepts only GET, HEAD, and the exact authenticated POSTs"),
             (None, _) => Some("on requires an explicit method"),
@@ -875,6 +883,49 @@ health = "http://api-health:3110"
     }
 
     #[test]
+    fn availability_set_accepts_only_the_exact_post_target() {
+        let routes = parse_with_health(
+            r#"
+"POST /rpc/availability/set" = { mode = "on", upstream = "health" }
+"#,
+        )
+        .unwrap();
+        assert_eq!(routes.entries().len(), 1);
+        assert_eq!(
+            routes
+                .upstream("POST", "/rpc/availability/set")
+                .unwrap()
+                .authority(),
+            "api-health:3110"
+        );
+        for (method, path) in [
+            ("GET", "/rpc/availability/set"),
+            ("HEAD", "/rpc/availability/set"),
+            ("OPTIONS", "/rpc/availability/set"),
+            ("PUT", "/rpc/availability/set"),
+            ("PATCH", "/rpc/availability/set"),
+            ("DELETE", "/rpc/availability/set"),
+            ("POST", "/rpc/availability/set/"),
+            ("POST", "/rpc/availability/set?"),
+            ("POST", "/rpc/availability/set?x=1"),
+            ("POST", "/RPC/availability/set"),
+            ("POST", "/rpc/AVAILABILITY/set"),
+            ("POST", "/rpc/availability/SET"),
+            ("POST", "/rpc/availability%2Fset"),
+            ("POST", "/rpc/%61vailability/set"),
+            ("POST", "/rpc/availability/se"),
+            ("POST", "/rpc/availability/set/extra"),
+            ("POST", "//rpc/availability/set"),
+            ("POST", "/rpc/availability/../availability/set"),
+        ] {
+            assert!(
+                routes.upstream(method, path).is_none(),
+                "{method} {path} must stay on Node"
+            );
+        }
+    }
+
+    #[test]
     fn integration_claims_matches_only_the_exact_raw_target() {
         let routes = parse_with_health(
             r#"
@@ -1027,6 +1078,15 @@ head = "http://api-head:3111"
             "POST /rpc/availability/*",
             "POST /rpc/availability/item",
             "/rpc/availability/items",
+            "GET /rpc/availability/set",
+            "HEAD /rpc/availability/set",
+            "OPTIONS /rpc/availability/set",
+            "POST /rpc/availability/set/",
+            "POST /RPC/availability/set",
+            "POST /rpc/availability%2Fset",
+            "POST /rpc/availability/*",
+            "POST /rpc/availability/se",
+            "/rpc/availability/set",
         ] {
             let text = format!(
                 "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"{key}\" = {{ mode = \"on\", upstream = \"health\" }}\n"

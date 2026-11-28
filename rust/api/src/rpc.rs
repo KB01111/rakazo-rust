@@ -120,6 +120,43 @@ fn cors_origin(web_origin: &WebOrigin, incoming: &HeaderMap) -> Option<HeaderVal
     }
 }
 
+/// Reads a request body up to Node's signed-in ceiling and keeps it for the handler.
+pub async fn read_limited_body(request: Request, limit: u64) -> Result<Vec<u8>, BodyTooLarge> {
+    if let Some(value) = request.headers().get(header::CONTENT_LENGTH) {
+        let Ok(text) = value.to_str() else {
+            return Err(BodyTooLarge);
+        };
+        if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(BodyTooLarge);
+        }
+        match text.parse::<u64>() {
+            Ok(size) if size <= limit => {}
+            _ => return Err(BodyTooLarge),
+        }
+    }
+
+    let mut body = request.into_body();
+    let mut bytes = Vec::new();
+    loop {
+        match body.frame().await {
+            Some(Ok(frame)) => {
+                if let Some(data) = frame.data_ref() {
+                    if bytes.len().saturating_add(data.len()) as u64 > limit {
+                        return Err(BodyTooLarge);
+                    }
+                    bytes.extend_from_slice(data);
+                }
+            }
+            Some(Err(_)) => return Err(BodyTooLarge),
+            None => return Ok(bytes),
+        }
+    }
+}
+
+/// The body exceeded the ceiling or could not be read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BodyTooLarge;
+
 /// Counts the request body without keeping it. Node checks the same ceiling only after the
 /// session is valid, so a signed-out oversized request is still a 401.
 pub async fn request_too_large(request: Request, limit: u64) -> bool {

@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:5017",
+  "origin": "http://127.0.0.1:3800",
   "steps": {
     "health": {
       "edgeHealth": 200,
@@ -82,6 +82,8 @@
       "bodyByteEqual": true,
       "itemKinds": [
         "install",
+        "skill",
+        "skill",
         "skill"
       ],
       "installAvailableInTwoSpaces": true,
@@ -107,8 +109,36 @@
       "ownership": "rust",
       "routedBy": "the exact items body plus access-control-expose-headers x-rakazo-build (Node also exposes x-voice-id)"
     },
+    "availabilitySet": {
+      "installAllSpacesViaRust": true,
+      "installPlacedByNodeReadByRust": true,
+      "childPlacementFollowedInstall": true,
+      "childSecretMovedToAccountScope": true,
+      "skillAvailabilityRowViaRust": true,
+      "skillRowReadByNode": true,
+      "skillHomeMovedViaNodeReadByRust": true,
+      "skillBackViaNodeReadByRust": true,
+      "conflict": 409,
+      "conflictBodyByteEqual": true,
+      "conflictRowsUnchanged": true,
+      "nonMember": 404,
+      "nonMemberBodyByteEqual": true,
+      "nonMemberRowsUnchanged": true,
+      "anonymous": 401,
+      "untrustedOrigin": 403,
+      "fallbacksStayedOnNode": [
+        "GET /rpc/availability/set",
+        "OPTIONS /rpc/availability/set",
+        "PUT /rpc/availability/set",
+        "POST /rpc/availability/set/",
+        "POST /rpc/availability/set?x=1",
+        "POST /RPC/availability/set",
+        "POST /rpc/availabilit%79/set"
+      ],
+      "routedToRust": true
+    },
     "stream": {
-      "firstFrameMs": 1,
+      "firstFrameMs": 0,
       "initialTypes": [
         "artifacts",
         "computerUpdates",
@@ -125,7 +155,7 @@
       "afterAbort": 200
     },
     "export": {
-      "bytes": 1292,
+      "bytes": 1431,
       "entries": 3,
       "type": "application/zip",
       "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""

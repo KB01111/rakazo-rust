@@ -16,7 +16,7 @@ import {
   pumpSse,
   zipEntryCount,
 } from "./edge-proof-helpers.mjs";
-import { proveAvailabilityItems } from "./topology-availability.mjs";
+import { proveAvailabilityItems, proveAvailabilitySet } from "./topology-availability.mjs";
 import { cookieNames, proveSourcePresets } from "./topology-presets.mjs";
 
 const EDGE = (process.env.EDGE_BASE_URL ?? "http://edge:3100").replace(/\/+$/, "");
@@ -397,6 +397,23 @@ async function main() {
     origin: ORIGIN,
     cookieHeader,
     cookies,
+    assert,
+    rememberCookies,
+    userId: me.userId,
+    spaceId: me.spaceId,
+    secondSpaceId: secondSpace.id,
+    databaseUrl: process.env.DATABASE_URL,
+  });
+
+  // 2c. The exact authenticated availability write target is Rust. Rust and Node each place the
+  // seeded install and skill, the other reads the result, and name-conflict and non-member
+  // refusals match Node's bytes without changing a row. Every other form stays on Node.
+  mark("availabilitySet");
+  report.steps.availabilitySet = await proveAvailabilitySet({
+    api: API,
+    edge: EDGE,
+    origin: ORIGIN,
+    cookieHeader,
     assert,
     rememberCookies,
     userId: me.userId,
