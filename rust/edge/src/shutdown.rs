@@ -101,6 +101,7 @@ pub async fn serve(
     let state = proxy::AppState {
         client,
         upstream: config.upstream.clone(),
+        routes: config.routes.clone(),
         logger: logger.clone(),
         force: CancellationToken::new(),
         upgrades: TaskTracker::new(),

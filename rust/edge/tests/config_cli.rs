@@ -55,8 +55,12 @@ fn edge_command() -> Command {
 async fn check_accepts_a_valid_routes_file() {
     let routes = TempRoutes::new(
         r#"
+[upstreams]
+health = "http://127.0.0.1:3110"
+
 [routes]
-"GET /health" = "off"
+"GET /health" = { mode = "on", upstream = "health" }
+"GET /ready" = { mode = "on", upstream = "health" }
 "/api/*" = "off"
 "#,
     );
@@ -80,6 +84,8 @@ async fn check_accepts_a_valid_routes_file() {
 async fn check_rejects_bad_configuration() {
     let shadow = TempRoutes::new("[routes]\n\"/api/*\" = \"shadow\"\n");
     let unknown_key = TempRoutes::new("[routes]\n\"not-a-route\" = \"off\"\n");
+    let unknown_upstream =
+        TempRoutes::new("[routes]\n\"GET /health\" = { mode = \"on\", upstream = \"missing\" }\n");
     let cases = [
         (
             edge_command()
@@ -96,6 +102,14 @@ async fn check_rejects_bad_configuration() {
                 .env("RAKAZO_EDGE_ROUTES", unknown_key.path())
                 .output(),
             "invalid route",
+        ),
+        (
+            edge_command()
+                .arg("--check")
+                .env("RAKAZO_EDGE_UPSTREAM", "http://127.0.0.1:3100")
+                .env("RAKAZO_EDGE_ROUTES", unknown_upstream.path())
+                .output(),
+            "unknown upstream",
         ),
         (
             edge_command().arg("--check").output(),

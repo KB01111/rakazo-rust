@@ -1,60 +1,139 @@
 {
-  "proof": "rust-edge-host-topology",
+  "proof": "rust-edge-topology",
   "ok": true,
   "date": "2026-11-28",
-  "origin": "http://127.0.0.1:3100",
   "transport": "HTTP/1.1",
-  "steps": {
-    "signup": {
-      "status": 200,
-      "setCookieCount": 2,
-      "cookieNames": ["better-auth.session_token", "rakazo_last_sign_in"],
-      "httpOnly": true
+  "runs": {
+    "host": {
+      "origin": "http://127.0.0.1:3100",
+      "steps": {
+        "signup": {
+          "status": 200,
+          "setCookieCount": 2,
+          "cookieNames": ["better-auth.session_token", "rakazo_last_sign_in"],
+          "httpOnly": true
+        },
+        "rpc": {
+          "procedure": "me",
+          "status": 200
+        },
+        "stream": {
+          "contentType": "text/event-stream",
+          "firstFrameMs": 1,
+          "initialTypes": [
+            "artifacts",
+            "computerUpdates",
+            "deploymentModel",
+            "meetings",
+            "organizations",
+            "pages",
+            "preferences",
+            "roster",
+            "routines",
+            "runs"
+          ],
+          "liveFrames": 2,
+          "afterAbort": 200
+        },
+        "export": {
+          "bytes": 761,
+          "entries": 2,
+          "contentType": "application/zip",
+          "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\"",
+          "cacheControl": "no-store"
+        },
+        "device": {
+          "paired": true,
+          "upgrade": 101,
+          "pong": true,
+          "plainGet": 426,
+          "unknownToken": 401,
+          "extraPath": 404,
+          "trailingSlash": 404,
+          "wrongMethod": 404,
+          "revocationHeader": "session-ended"
+        },
+        "edge": {
+          "internalHealth": 404,
+          "encodedInternalHealth": 404,
+          "directInternalHealth": 200
+        }
+      }
     },
-    "rpc": {
-      "procedure": "me",
-      "status": 200
-    },
-    "stream": {
-      "contentType": "text/event-stream",
-      "firstFrameMs": 1,
-      "initialTypes": [
-        "artifacts",
-        "computerUpdates",
-        "deploymentModel",
-        "meetings",
-        "organizations",
-        "pages",
-        "preferences",
-        "roster",
-        "routines",
-        "runs"
-      ],
-      "liveFrames": 2,
-      "afterAbort": 200
-    },
-    "export": {
-      "bytes": 761,
-      "entries": 2,
-      "contentType": "application/zip",
-      "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\"",
-      "cacheControl": "no-store"
-    },
-    "device": {
-      "paired": true,
-      "upgrade": 101,
-      "pong": true,
-      "plainGet": 426,
-      "unknownToken": 401,
-      "extraPath": 404,
-      "trailingSlash": 404,
-      "wrongMethod": 404,
-      "revocationHeader": "session-ended"
-    },
-    "edge": {
-      "internalHealth": 404,
-      "encodedInternalHealth": 404,
-      "directInternalHealth": 200
+    "compose": {
+      "runner": "pnpm test:edge-topology",
+      "edge": "http://edge:3100",
+      "steps": {
+        "health": {
+          "edgeHealth": 200,
+          "edgeReady": 200,
+          "edgeHealthBody": "{\"ok\":true}",
+          "edgeReadyBody": "{\"ok\":true,\"degraded\":false}",
+          "headHealth": 200,
+          "headReady": 200,
+          "directNodeHealth": 200,
+          "directNodeReady": 200,
+          "queryFallbackToNode": 200,
+          "nodeOnlyFallback": 426,
+          "routedToRust": true
+        },
+        "signup": {
+          "status": 200,
+          "setCookieCount": 2,
+          "cookieNames": ["better-auth.session_token", "rakazo_last_sign_in"],
+          "httpOnly": true
+        },
+        "rpc": {
+          "procedure": "me",
+          "status": 200
+        },
+        "stream": {
+          "firstFrameMs": 0,
+          "initialTypes": [
+            "artifacts",
+            "computerUpdates",
+            "deploymentModel",
+            "meetings",
+            "organizations",
+            "pages",
+            "preferences",
+            "roster",
+            "routines",
+            "runs"
+          ],
+          "liveFrames": 2,
+          "afterAbort": 200
+        },
+        "export": {
+          "bytes": 763,
+          "entries": 2,
+          "contentType": "application/zip",
+          "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""
+        },
+        "device": {
+          "paired": true,
+          "upgrade": 101,
+          "pong": true,
+          "plainGet": 426,
+          "unknownToken": 401,
+          "extraPath": 404,
+          "trailingSlash": 404,
+          "wrongMethod": 404,
+          "revocationHeader": "session-ended"
+        },
+        "edge": {
+          "internalHealth": 404,
+          "encodedInternalHealth": 404,
+          "directInternalHealth": 200
+        }
+      },
+      "health_db_unreachable": {
+        "runner": "api-health and edge images on a Docker network with a synthetic Node API and PostgreSQL 18",
+        "health": 200,
+        "ready": 503,
+        "body": "{\"ok\":false,\"degraded\":false,\"database\":\"unreachable\"}",
+        "elapsedMs": 1513
+      }
     }
   }
 }

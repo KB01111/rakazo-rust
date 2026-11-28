@@ -39,22 +39,36 @@ services:
     command: ["true"]
     restart: "no"
 
+  api-health-image:
+    image: ${TOPOLOGY_API_HEALTH_IMAGE:-rakazo/api-health:topology}
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile
+      target: api-health
+    command: ["true"]
+    restart: "no"
+
   edge:
     image: ${TOPOLOGY_EDGE_IMAGE:-rakazo/edge:topology}
     environment:
       RAKAZO_EDGE_LISTEN: 0.0.0.0:3100
       RAKAZO_EDGE_UPSTREAM: http://api:3100
       RAKAZO_EDGE_CLIENT_IP_HEADER: x-forwarded-for
+      RAKAZO_EDGE_ROUTES: /etc/rakazo/edge-topology.toml
     read_only: true
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     user: "65532:65532"
+    volumes:
+      - ./edge-topology.toml:/etc/rakazo/edge-topology.toml:ro
     depends_on:
       edge-image:
         condition: service_completed_successfully
       api:
+        condition: service_healthy
+      api-health:
         condition: service_healthy
 
   supervisor:
@@ -179,6 +193,40 @@ services:
       interval: 2s
       timeout: 5s
       retries: 45
+
+  # The Rust health service owns only exact GET/HEAD /health and /ready. It has no published port;
+  # the edge reaches it on the Compose network. Its readiness asks Node for `degraded`.
+  api-health:
+    image: ${TOPOLOGY_API_HEALTH_IMAGE:-rakazo/api-health:topology}
+    environment:
+      RAKAZO_API_LISTEN: 0.0.0.0:3110
+      DATABASE_URL: postgres://rakazo_app:topology-only-runtime-password@postgres:5432/rakazo
+      RAKAZO_API_INTERNAL_URL: http://api:3100
+      RAKAZO_API_DB_POOL_MAX: "2"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65532:65532"
+    depends_on:
+      api-health-image:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/3110
+          printf "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3
+          IFS= read -r line <&3
+          case "$$line" in *" 200 "*) exit 0 ;; *) exit 1 ;; esac'
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
   web:
     image: ${TOPOLOGY_APP_IMAGE:-rakazo/app:topology}

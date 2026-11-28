@@ -2,8 +2,9 @@
 //   docker compose -p <project> -f infra/compose/docker-compose.topology.yml \
 //     exec -T api node --input-type=module - < scripts/edge/topology-proof.mjs
 //
-// The script talks only to the Rust edge and uses synthetic data. It never prints the session
-// cookie or the device bearer token.
+// The script talks to the edge, and directly to Node and the Rust health service only to compare
+// their replies. It uses synthetic data and never prints the session cookie or the device bearer
+// token.
 import { createHash, randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 
@@ -66,15 +67,15 @@ async function waitForEdge() {
   let last = "no attempt";
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${EDGE}/health`);
-      if (response.ok) return;
-      last = `HTTP ${response.status}`;
+      const [health, ready] = await Promise.all([fetch(`${EDGE}/health`), fetch(`${EDGE}/ready`)]);
+      if (health.ok && ready.ok) return;
+      last = `health ${health.status}, ready ${ready.status}`;
     } catch (error) {
       last = error instanceof Error ? error.message : String(error);
     }
     await delay(250);
   }
-  throw new Error(`edge did not answer GET /health: ${last}`);
+  throw new Error(`edge did not answer GET /health and GET /ready: ${last}`);
 }
 
 async function rpc(procedure, input, headers = {}) {
@@ -316,6 +317,91 @@ async function main() {
   step = "waitForEdge";
   await waitForEdge();
   const report = { edge: EDGE, origin: ORIGIN, steps: {} };
+
+  // 0. Exact health routes go to Rust; the edge keeps Node for every other target.
+  mark("health");
+  const crossOrigin = { headers: { origin: ORIGIN } };
+  const directHealth = await fetch(`${API}/health`, crossOrigin);
+  const directHealthBody = await directHealth.text();
+  assert(directHealth.status === 200, `direct Node /health answered ${directHealth.status}`);
+  assert(directHealthBody === '{"ok":true}', `direct Node /health body is ${directHealthBody}`);
+  const nodeCors = directHealth.headers.get("access-control-allow-origin");
+  assert(nodeCors === ORIGIN, `direct Node /health CORS is ${nodeCors}`);
+
+  const edgeHealth = await fetch(`${EDGE}/health`, crossOrigin);
+  const edgeHealthBody = await edgeHealth.text();
+  assert(edgeHealth.status === 200, `edge /health answered ${edgeHealth.status}`);
+  assert(
+    edgeHealth.headers.get("content-type") === "application/json",
+    `edge /health content-type is ${edgeHealth.headers.get("content-type")}`,
+  );
+  assert(edgeHealthBody === '{"ok":true}', `edge /health body is ${edgeHealthBody}`);
+  assert(
+    edgeHealth.headers.get("access-control-allow-origin") === null,
+    "edge /health carries Node CORS headers; it did not reach the Rust service",
+  );
+  const healthHead = await fetch(`${EDGE}/health`, { method: "HEAD", ...crossOrigin });
+  assert(healthHead.status === 200, `edge HEAD /health answered ${healthHead.status}`);
+  assert((await healthHead.text()) === "", "edge HEAD /health returned a body");
+  assert(
+    healthHead.headers.get("content-type") === "application/json",
+    `edge HEAD /health content-type is ${healthHead.headers.get("content-type")}`,
+  );
+
+  const directReady = await fetch(`${API}/ready`, crossOrigin);
+  const directReadyBody = await directReady.text();
+  assert(directReady.status === 200, `direct Node /ready answered ${directReady.status}`);
+  const edgeReady = await fetch(`${EDGE}/ready`, crossOrigin);
+  const edgeReadyBody = await edgeReady.text();
+  assert(edgeReady.status === 200, `edge /ready answered ${edgeReady.status}`);
+  assert(
+    edgeReady.headers.get("content-type") === "application/json",
+    `edge /ready content-type is ${edgeReady.headers.get("content-type")}`,
+  );
+  assert(edgeReadyBody === '{"ok":true,"degraded":false}', `edge /ready body is ${edgeReadyBody}`);
+  assert(
+    edgeReadyBody === directReadyBody,
+    `edge /ready body ${edgeReadyBody} differs from Node /ready ${directReadyBody}`,
+  );
+  assert(
+    edgeReady.headers.get("access-control-allow-origin") === null,
+    "edge /ready carries Node CORS headers; it did not reach the Rust service",
+  );
+  const readyHead = await fetch(`${EDGE}/ready`, { method: "HEAD", ...crossOrigin });
+  assert(readyHead.status === 200, `edge HEAD /ready answered ${readyHead.status}`);
+  assert((await readyHead.text()) === "", "edge HEAD /ready returned a body");
+
+  // A query string is not an exact health target, so this one stays on Node and keeps its CORS
+  // header, which the Rust service does not send.
+  const queryHealth = await fetch(`${EDGE}/health?x=1`, crossOrigin);
+  const queryHealthBody = await queryHealth.text();
+  assert(queryHealth.status === 200, `edge /health?x=1 answered ${queryHealth.status}`);
+  assert(queryHealthBody === '{"ok":true}', `edge /health?x=1 body is ${queryHealthBody}`);
+  assert(
+    queryHealth.headers.get("access-control-allow-origin") === ORIGIN,
+    "edge /health?x=1 did not reach Node",
+  );
+
+  // A Node-only route proves ordinary application traffic still falls through to Node.
+  const fallback = await fetch(`${EDGE}/api/devices/connect`);
+  assert(
+    fallback.status === 426,
+    `edge GET /api/devices/connect answered ${fallback.status}, expected Node 426`,
+  );
+
+  report.steps.health = {
+    edgeHealth: 200,
+    edgeReady: 200,
+    edgeHealthBody,
+    edgeReadyBody,
+    headHealth: 200,
+    headReady: 200,
+    directNodeHealth: 200,
+    directNodeReady: 200,
+    queryFallbackToNode: 200,
+    nodeOnlyFallback: 426,
+    routedToRust: true,
+  };
 
   // 1. Signup through the edge. The Set-Cookie must survive and be accepted back.
   mark("signup");

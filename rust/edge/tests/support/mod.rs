@@ -78,16 +78,26 @@ pub struct Edge {
 
 impl Edge {
     pub async fn start(upstream: &str) -> Self {
-        Self::start_with(upstream, ServeOptions::default()).await
+        Self::start_routed(upstream, "").await
+    }
+
+    pub async fn start_routed(upstream: &str, routes: &str) -> Self {
+        Self::start_with_routes(upstream, routes, ServeOptions::default()).await
     }
 
     pub async fn start_with(upstream: &str, options: ServeOptions) -> Self {
+        Self::start_with_routes(upstream, "", options).await
+    }
+
+    pub async fn start_with_routes(upstream: &str, routes: &str, options: ServeOptions) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let upstream = UpstreamConfig::parse(upstream).unwrap();
+        let routes = Routes::parse(routes, None, &upstream).unwrap();
         let config = EdgeConfig {
             listen: addr,
-            upstream: UpstreamConfig::parse(upstream).unwrap(),
-            routes: Routes::default(),
+            upstream,
+            routes,
             client_ip_header: HeaderName::from_static("x-forwarded-for"),
         };
         let logs = Arc::new(Mutex::new(Vec::new()));

@@ -1,6 +1,7 @@
-// Reproducible edge-topology gate. It starts the production-shaped Compose stack plus the
-// transport-only Rust edge, then runs scripts/edge/topology-proof.mjs inside a one-off API
-// container. The edge publishes no port, so the proof reaches it over the Compose network.
+// Reproducible edge-topology gate. It starts the production-shaped Compose stack, the Rust health
+// service, and the transport-only Rust edge, then runs scripts/edge/topology-proof.mjs inside a
+// one-off API container. Neither Rust service publishes a port, so the proof reaches them over the
+// Compose network.
 //
 // Usage: pnpm test:edge-topology [--keep] [--skip-build]
 //   --skip-build  reuse the topology images already on this machine
@@ -32,6 +33,8 @@ async function main() {
     TOPOLOGY_APP_IMAGE: process.env.TOPOLOGY_APP_IMAGE ?? "rakazo/app:topology",
     TOPOLOGY_COMPUTER_IMAGE: process.env.TOPOLOGY_COMPUTER_IMAGE ?? "rakazo/computer:topology",
     TOPOLOGY_EDGE_IMAGE: process.env.TOPOLOGY_EDGE_IMAGE ?? "rakazo/edge:topology",
+    TOPOLOGY_API_HEALTH_IMAGE:
+      process.env.TOPOLOGY_API_HEALTH_IMAGE ?? "rakazo/api-health:topology",
   };
   const compose = composeRunner(project, env);
   let cleanupFailed = false;
@@ -43,6 +46,8 @@ async function main() {
       "--detach",
       "postgres",
       "computer-image",
+      "api-health-image",
+      "api-health",
       "supervisor",
       "api",
       "web",
@@ -99,7 +104,7 @@ async function waitForEdgeHealth(compose: Compose, timeoutMs: number) {
           "api",
           "node",
           "-e",
-          "fetch('http://edge:3100/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+          "Promise.all([fetch('http://edge:3100/health'), fetch('http://edge:3100/ready')]).then(([health, ready]) => process.exit(health.ok && ready.ok ? 0 : 1)).catch(() => process.exit(1))",
         ],
         true,
       );
@@ -109,7 +114,7 @@ async function waitForEdgeHealth(compose: Compose, timeoutMs: number) {
     }
     await delay(500);
   }
-  throw new Error(`edge did not become healthy: ${last}`);
+  throw new Error(`edge did not become healthy and ready: ${last}`);
 }
 
 main().catch((error) => {

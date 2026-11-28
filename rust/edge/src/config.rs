@@ -1,7 +1,8 @@
 //! Environment and route-table configuration for the edge.
 //!
-//! The Wave 0 edge only proxies. Modes other than `off` parse but refuse to start, so a later
-//! switch is a configuration change rather than a new code path.
+//! The edge proxies to the Node API by default. The topology phase adds named upstreams and `on`
+//! routes only for the exact raw `GET`/`HEAD` `/health` and `/ready` targets. `shadow` and
+//! `canary` still parse but refuse to start, so a later switch remains a configuration change.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -23,8 +24,9 @@ pub const CLIENT_IP_HEADER_ENV: &str = "RAKAZO_EDGE_CLIENT_IP_HEADER";
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:3100";
 pub const DEFAULT_CLIENT_IP_HEADER: &str = "x-forwarded-for";
 
-/// The only mode Wave 0 implements. The other modes are parsed so a future switch is a
-/// configuration change, but they fail startup until their behavior exists.
+/// The modes this phase understands. `off` keeps the request on the default Node upstream,
+/// `on` selects a named upstream for an exact health target, and `shadow`/`canary` fail startup
+/// until their behavior exists.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RouteMode {
     Off,
@@ -45,14 +47,15 @@ impl RouteMode {
     }
 }
 
-/// One validated route entry. Wave 0 has no alternate handler, so the entry is retained only to
-/// prove the table and to keep the parser ready for later modes.
+/// One validated route entry. Only an `on` entry for an exact health path selects an alternate
+/// upstream; every other entry is retained to prove the table and to reject bad configuration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RouteEntry {
     pub method: Option<String>,
     pub path: String,
     pub wildcard: bool,
     pub mode: RouteMode,
+    pub upstream: Option<Upstream>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -63,6 +66,24 @@ pub struct Routes {
 impl Routes {
     pub fn entries(&self) -> &[RouteEntry] {
         &self.entries
+    }
+
+    /// The upstream for an exact raw method and path-and-query target. A query string, an encoded
+    /// or normalized path, or any method other than `GET`/`HEAD` does not match. `HEAD` falls back
+    /// to the `GET` route when no `HEAD` route is defined.
+    pub fn upstream(&self, method: &str, raw_target: &str) -> Option<&Upstream> {
+        let find = |method: &str| {
+            self.entries
+                .iter()
+                .find(|entry| {
+                    entry.mode == RouteMode::On
+                        && !entry.wildcard
+                        && entry.method.as_deref() == Some(method)
+                        && entry.path == raw_target
+                })
+                .and_then(|entry| entry.upstream.as_ref())
+        };
+        find(method).or_else(|| if method == "HEAD" { find("GET") } else { None })
     }
 }
 
@@ -132,7 +153,7 @@ impl EdgeConfig {
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            Some(path) => Routes::from_file(Path::new(path))?,
+            Some(path) => Routes::from_file(Path::new(path), &upstream)?,
             None => Routes::default(),
         };
 
@@ -149,53 +170,163 @@ impl EdgeConfig {
 #[serde(deny_unknown_fields)]
 struct RoutesFile {
     #[serde(default)]
-    routes: std::collections::BTreeMap<String, String>,
+    upstreams: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    routes: std::collections::BTreeMap<String, RouteValue>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+enum RouteValue {
+    Mode(String),
+    Table(RouteTable),
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteTable {
+    mode: String,
+    #[serde(default)]
+    upstream: Option<String>,
 }
 
 impl Routes {
-    pub fn from_file(path: &Path) -> Result<Self, ConfigError> {
+    pub fn from_file(path: &Path, node: &Upstream) -> Result<Self, ConfigError> {
         let text = fs::read_to_string(path).map_err(|error| ConfigError::ReadRoutes {
             path: path.to_path_buf(),
             message: error.to_string(),
         })?;
-        Self::parse(&text, Some(path))
+        Self::parse(&text, Some(path), node)
     }
 
-    pub fn parse(text: &str, path: Option<&Path>) -> Result<Self, ConfigError> {
+    pub fn parse(text: &str, path: Option<&Path>, node: &Upstream) -> Result<Self, ConfigError> {
         let table =
             toml::from_str::<RoutesFile>(text).map_err(|error| ConfigError::ParseRoutes {
                 path: path.map(Path::to_path_buf),
                 message: error.to_string(),
             })?;
+
+        let mut upstreams = std::collections::BTreeMap::new();
+        for (name, value) in table.upstreams {
+            if !is_upstream_name(&name) {
+                return Err(ConfigError::InvalidUpstreamName { name });
+            }
+            let upstream =
+                Upstream::parse(&value).map_err(|message| ConfigError::InvalidNamedUpstream {
+                    name: name.clone(),
+                    message,
+                })?;
+            if name == "node" && upstream.authority() != node.authority() {
+                return Err(ConfigError::ReservedUpstream {
+                    upstream: name,
+                    expected: node.authority().to_string(),
+                    actual: upstream.authority().to_string(),
+                });
+            }
+            upstreams.insert(name, upstream);
+        }
+
         let mut entries = Vec::with_capacity(table.routes.len());
-        for (key, mode) in table.routes {
+        for (key, value) in table.routes {
             let (method, route_path, wildcard) =
                 parse_route_key(&key).map_err(|reason| ConfigError::UnknownRoute {
                     key: key.clone(),
                     reason,
                 })?;
-            let mode = RouteMode::parse(&mode).map_err(|message| ConfigError::InvalidMode {
-                key: key.clone(),
-                message,
-            })?;
-            if mode != RouteMode::Off {
-                return Err(ConfigError::InvalidMode {
-                    key,
-                    message: format!(
-                        "{} is not implemented; only off is accepted",
-                        mode_name(mode)
-                    ),
-                });
+            let (mode_value, upstream_name) = match value {
+                RouteValue::Mode(mode) => (mode, None),
+                RouteValue::Table(table) => (table.mode, table.upstream),
+            };
+            let mode =
+                RouteMode::parse(&mode_value).map_err(|message| ConfigError::InvalidMode {
+                    key: key.clone(),
+                    message,
+                })?;
+
+            let upstream = match mode {
+                RouteMode::On => {
+                    validate_on_route(&key, method.as_deref(), &route_path, wildcard)?;
+                    let name = upstream_name.ok_or_else(|| ConfigError::InvalidOnRoute {
+                        key: key.clone(),
+                        reason: "on requires an upstream".to_string(),
+                    })?;
+                    Some(match name.as_str() {
+                        "node" => node.clone(),
+                        _ => upstreams.get(&name).cloned().ok_or_else(|| {
+                            ConfigError::UnknownUpstream {
+                                key: key.clone(),
+                                name,
+                            }
+                        })?,
+                    })
+                }
+                RouteMode::Off => {
+                    if upstream_name.is_some() {
+                        return Err(ConfigError::InvalidOffRoute { key });
+                    }
+                    None
+                }
+                RouteMode::Shadow | RouteMode::Canary => {
+                    return Err(ConfigError::InvalidMode {
+                        key,
+                        message: format!(
+                            "{} is not implemented; only off and exact health on routes are accepted",
+                            mode_name(mode)
+                        ),
+                    });
+                }
+            };
+
+            if entries.iter().any(|existing: &RouteEntry| {
+                existing.path == route_path
+                    && (existing.method.is_none() || method.is_none())
+                    && existing.method != method
+            }) {
+                return Err(ConfigError::DuplicateRoute { key });
             }
+
             entries.push(RouteEntry {
                 method,
                 path: route_path,
                 wildcard,
                 mode,
+                upstream,
             });
         }
         Ok(Self { entries })
     }
+}
+
+fn validate_on_route(
+    key: &str,
+    method: Option<&str>,
+    path: &str,
+    wildcard: bool,
+) -> Result<(), ConfigError> {
+    let reason = if wildcard {
+        Some("on does not accept a wildcard")
+    } else {
+        match method {
+            Some("GET" | "HEAD") if path == "/health" || path == "/ready" => None,
+            Some("GET" | "HEAD") => Some("on is limited to the exact paths /health and /ready"),
+            Some(_) => Some("on accepts only GET and HEAD"),
+            None => Some("on requires an explicit GET or HEAD method"),
+        }
+    };
+    match reason {
+        Some(reason) => Err(ConfigError::InvalidOnRoute {
+            key: key.to_string(),
+            reason: reason.to_string(),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn is_upstream_name(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn mode_name(mode: RouteMode) -> &'static str {
@@ -301,6 +432,32 @@ pub enum ConfigError {
         key: String,
         message: String,
     },
+    InvalidUpstreamName {
+        name: String,
+    },
+    InvalidNamedUpstream {
+        name: String,
+        message: String,
+    },
+    ReservedUpstream {
+        upstream: String,
+        expected: String,
+        actual: String,
+    },
+    UnknownUpstream {
+        key: String,
+        name: String,
+    },
+    InvalidOnRoute {
+        key: String,
+        reason: String,
+    },
+    InvalidOffRoute {
+        key: String,
+    },
+    DuplicateRoute {
+        key: String,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -343,6 +500,38 @@ impl fmt::Display for ConfigError {
             Self::InvalidMode { key, message } => {
                 write!(formatter, "route {key:?} has an invalid mode: {message}")
             }
+            Self::InvalidUpstreamName { name } => {
+                write!(
+                    formatter,
+                    "upstream name {name:?} must be non-empty ASCII letters, digits, - or _"
+                )
+            }
+            Self::InvalidNamedUpstream { name, message } => {
+                write!(formatter, "upstream {name:?} is invalid: {message}")
+            }
+            Self::ReservedUpstream {
+                upstream,
+                expected,
+                actual,
+            } => write!(
+                formatter,
+                "upstream {upstream:?} is reserved for {UPSTREAM_ENV} ({expected}), not {actual}"
+            ),
+            Self::UnknownUpstream { key, name } => {
+                write!(formatter, "route {key:?} names unknown upstream {name:?}")
+            }
+            Self::InvalidOnRoute { key, reason } => {
+                write!(formatter, "route {key:?} cannot be on: {reason}")
+            }
+            Self::InvalidOffRoute { key } => {
+                write!(
+                    formatter,
+                    "route {key:?} is off and must not select an upstream"
+                )
+            }
+            Self::DuplicateRoute { key } => {
+                write!(formatter, "route {key:?} duplicates another route")
+            }
         }
     }
 }
@@ -353,8 +542,10 @@ impl std::error::Error for ConfigError {}
 mod tests {
     use std::collections::HashMap;
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    use crate::upstream::Upstream;
 
     use super::{
         CLIENT_IP_HEADER_ENV, ConfigError, EdgeConfig, LISTEN_ENV, ROUTES_ENV, RouteMode, Routes,
@@ -389,6 +580,25 @@ mod tests {
 
     fn values(upstream: &str) -> HashMap<String, String> {
         HashMap::from([(UPSTREAM_ENV.to_string(), upstream.to_string())])
+    }
+
+    fn node() -> Upstream {
+        Upstream::parse("http://api:3100").unwrap()
+    }
+
+    fn parse(text: &str) -> Result<Routes, ConfigError> {
+        Routes::parse(text, None, &node())
+    }
+
+    fn parse_file(contents: &str) -> Result<Routes, ConfigError> {
+        let file = TempRoutes::new(contents);
+        Routes::from_file(Path::new(file.path()), &node())
+    }
+
+    fn parse_with_health(routes: &str) -> Result<Routes, ConfigError> {
+        parse(&format!(
+            "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n{routes}"
+        ))
     }
 
     #[test]
@@ -466,6 +676,7 @@ mod tests {
             .unwrap();
         assert_eq!(health.method.as_deref(), Some("GET"));
         assert_eq!(health.mode, RouteMode::Off);
+        assert!(health.upstream.is_none());
         let wildcard = entries.iter().find(|entry| entry.path == "/api/*").unwrap();
         assert!(wildcard.wildcard);
         assert_eq!(wildcard.method, None);
@@ -474,10 +685,216 @@ mod tests {
     }
 
     #[test]
+    fn on_routes_and_named_upstreams_parse() {
+        let routes = parse(
+            r#"
+[upstreams]
+node = "http://api:3100"
+health = "http://api-health:3110"
+
+[routes]
+"GET /health" = { mode = "on", upstream = "health" }
+"GET /ready" = { mode = "on", upstream = "health" }
+"HEAD /ready" = { mode = "on", upstream = "health" }
+"/api/*" = "off"
+"#,
+        )
+        .unwrap();
+        assert_eq!(routes.entries().len(), 4);
+        assert_eq!(
+            routes.upstream("GET", "/health").unwrap().authority(),
+            "api-health:3110"
+        );
+        assert_eq!(
+            routes.upstream("HEAD", "/health").unwrap().authority(),
+            "api-health:3110"
+        );
+        assert_eq!(
+            routes.upstream("GET", "/ready").unwrap().authority(),
+            "api-health:3110"
+        );
+        let fallback = routes
+            .entries()
+            .iter()
+            .find(|entry| entry.path == "/api/*")
+            .unwrap();
+        assert_eq!(fallback.mode, RouteMode::Off);
+        assert!(fallback.upstream.is_none());
+    }
+
+    #[test]
+    fn health_routes_match_only_exact_raw_targets() {
+        let routes = parse_with_health(
+            r#"
+"GET /health" = { mode = "on", upstream = "health" }
+"GET /ready" = { mode = "on", upstream = "health" }
+"#,
+        )
+        .unwrap();
+        for method in ["GET", "HEAD"] {
+            for path in ["/health", "/ready"] {
+                assert!(routes.upstream(method, path).is_some(), "{method} {path}");
+            }
+        }
+        for (method, path) in [
+            ("GET", "/health?x=1"),
+            ("GET", "/health?"),
+            ("GET", "/health/"),
+            ("GET", "/HEALTH"),
+            ("GET", "/%68ealth"),
+            ("GET", "//health"),
+            ("GET", "/health/../health"),
+            ("POST", "/health"),
+            ("OPTIONS", "/health"),
+            ("QUERY", "/health"),
+            ("GET", "/api/health"),
+            ("GET", "/internal/health"),
+        ] {
+            assert!(
+                routes.upstream(method, path).is_none(),
+                "{method} {path} must stay on Node"
+            );
+        }
+    }
+
+    #[test]
+    fn off_routes_never_match() {
+        let routes = parse(
+            r#"
+[routes]
+"GET /health" = "off"
+"HEAD /ready" = "off"
+"#,
+        )
+        .unwrap();
+        assert!(routes.upstream("GET", "/health").is_none());
+        assert!(routes.upstream("HEAD", "/ready").is_none());
+    }
+
+    #[test]
+    fn head_prefers_an_explicit_head_route_and_otherwise_uses_get() {
+        let routes = parse(
+            r#"
+[upstreams]
+health = "http://api-health:3110"
+head = "http://api-head:3111"
+
+[routes]
+"GET /health" = { mode = "on", upstream = "health" }
+"HEAD /health" = { mode = "on", upstream = "head" }
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            routes.upstream("GET", "/health").unwrap().authority(),
+            "api-health:3110"
+        );
+        assert_eq!(
+            routes.upstream("HEAD", "/health").unwrap().authority(),
+            "api-head:3111"
+        );
+
+        let get_only = parse_with_health(
+            r#"
+"GET /health" = { mode = "on", upstream = "health" }
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            get_only.upstream("HEAD", "/health").unwrap().authority(),
+            "api-health:3110"
+        );
+    }
+
+    #[test]
+    fn on_rejects_inexact_methods_and_paths() {
+        for key in [
+            "POST /health",
+            "OPTIONS /health",
+            "GET /HEALTH",
+            "GET /health/",
+            "GET /health/*",
+            "GET /health/extra",
+            "GET /api/*",
+            "GET /internal/health",
+            "GET /internal/*",
+            "/health",
+            "/internal/health",
+        ] {
+            let text = format!(
+                "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"{key}\" = {{ mode = \"on\", upstream = \"health\" }}\n"
+            );
+            let error = parse(&text).unwrap_err();
+            assert!(
+                matches!(error, ConfigError::InvalidOnRoute { .. }),
+                "{key:?} should fail: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn on_requires_a_known_upstream() {
+        let missing = parse(
+            "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"GET /health\" = { mode = \"on\" }\n",
+        )
+        .unwrap_err();
+        assert!(matches!(missing, ConfigError::InvalidOnRoute { .. }));
+
+        let unknown = parse(
+            "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"GET /health\" = { mode = \"on\", upstream = \"other\" }\n",
+        )
+        .unwrap_err();
+        assert!(matches!(unknown, ConfigError::UnknownUpstream { .. }));
+
+        let node_route =
+            parse("[routes]\n\"GET /health\" = { mode = \"on\", upstream = \"node\" }\n").unwrap();
+        assert_eq!(
+            node_route.upstream("GET", "/health").unwrap().authority(),
+            "api:3100"
+        );
+    }
+
+    #[test]
+    fn off_rejects_an_upstream_selection() {
+        let error = parse(
+            "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"GET /health\" = { mode = \"off\", upstream = \"health\" }\n",
+        )
+        .unwrap_err();
+        assert!(matches!(error, ConfigError::InvalidOffRoute { .. }));
+    }
+
+    #[test]
+    fn the_node_upstream_name_must_match_the_environment_upstream() {
+        let matching = parse("[upstreams]\nnode = \"http://api:3100\"\n").unwrap();
+        assert!(matching.entries().is_empty());
+
+        let error = parse("[upstreams]\nnode = \"http://elsewhere:3100\"\n").unwrap_err();
+        assert!(matches!(error, ConfigError::ReservedUpstream { .. }));
+    }
+
+    #[test]
+    fn duplicate_route_definitions_fail() {
+        let method_and_bare =
+            parse("[routes]\n\"/health\" = \"off\"\n\"GET /health\" = \"off\"\n").unwrap_err();
+        assert!(matches!(
+            method_and_bare,
+            ConfigError::DuplicateRoute { .. }
+        ));
+
+        let repeated_toml_key =
+            parse_file("[routes]\n\"/api/*\" = \"off\"\n\"/api/*\" = \"off\"\n").unwrap_err();
+        assert!(matches!(repeated_toml_key, ConfigError::ParseRoutes { .. }));
+
+        parse(
+            "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"GET /health\" = { mode = \"on\", upstream = \"health\" }\n\"HEAD /health\" = { mode = \"on\", upstream = \"health\" }\n",
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn unsupported_modes_fail() {
-        for mode in ["shadow", "canary", "on"] {
-            let file = TempRoutes::new(&format!("[routes]\n\"/api/*\" = \"{mode}\"\n"));
-            let error = Routes::from_file(std::path::Path::new(file.path())).unwrap_err();
+        for mode in ["shadow", "canary"] {
+            let error = parse_file(&format!("[routes]\n\"/api/*\" = \"{mode}\"\n")).unwrap_err();
             assert!(
                 matches!(error, ConfigError::InvalidMode { .. }),
                 "{mode} should fail"
@@ -487,18 +904,24 @@ mod tests {
 
     #[test]
     fn unknown_mode_fails() {
-        let file = TempRoutes::new("[routes]\n\"/api/*\" = \"sometimes\"\n");
-        let error = Routes::from_file(std::path::Path::new(file.path())).unwrap_err();
+        let error = parse_file("[routes]\n\"/api/*\" = \"sometimes\"\n").unwrap_err();
         assert!(matches!(error, ConfigError::InvalidMode { .. }));
     }
 
     #[test]
     fn unknown_route_key_fails() {
         for key in [
-            "", "api", "GET api", "get /api", "GET ", "/api?x=1", "/api/**", "/api/*/x",
+            "",
+            "api",
+            "GET api",
+            "get /api",
+            "GET ",
+            "/api?x=1",
+            "GET /health?x=1",
+            "/api/**",
+            "/api/*/x",
         ] {
-            let file = TempRoutes::new(&format!("[routes]\n\"{key}\" = \"off\"\n"));
-            let error = Routes::from_file(std::path::Path::new(file.path())).unwrap_err();
+            let error = parse_file(&format!("[routes]\n\"{key}\" = \"off\"\n")).unwrap_err();
             assert!(
                 matches!(error, ConfigError::UnknownRoute { .. }),
                 "{key:?} should fail"
@@ -509,7 +932,7 @@ mod tests {
     #[test]
     fn missing_routes_file_fails() {
         let path = std::env::temp_dir().join("rakazo-edge-routes-that-do-not-exist.toml");
-        let error = Routes::from_file(&path).unwrap_err();
+        let error = Routes::from_file(&path, &node()).unwrap_err();
         assert!(matches!(error, ConfigError::ReadRoutes { .. }));
     }
 
@@ -517,20 +940,19 @@ mod tests {
     fn invalid_toml_and_unknown_top_level_keys_fail() {
         let invalid = TempRoutes::new("[routes\n");
         assert!(matches!(
-            Routes::from_file(std::path::Path::new(invalid.path())),
+            Routes::from_file(Path::new(invalid.path()), &node()),
             Err(ConfigError::ParseRoutes { .. })
         ));
         let unknown = TempRoutes::new("[other]\n\"/api/*\" = \"off\"\n");
         assert!(matches!(
-            Routes::from_file(std::path::Path::new(unknown.path())),
+            Routes::from_file(Path::new(unknown.path()), &node()),
             Err(ConfigError::ParseRoutes { .. })
         ));
     }
 
     #[test]
     fn empty_routes_file_is_valid() {
-        let file = TempRoutes::new("");
-        let routes = Routes::from_file(std::path::Path::new(file.path())).unwrap();
+        let routes = parse_file("").unwrap();
         assert!(routes.entries().is_empty());
     }
 

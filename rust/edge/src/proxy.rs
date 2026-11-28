@@ -2,6 +2,8 @@
 //!
 //! Nothing in this module parses, buffers or reserializes a body. The incoming `Incoming` body is
 //! handed to the upstream client, and the upstream `Incoming` body is returned to the client.
+//! The route table may select a named upstream only for an exact raw health target; every other
+//! request keeps the default Node upstream.
 
 use std::error::Error;
 use std::net::SocketAddr;
@@ -17,6 +19,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::config::Routes;
 use crate::headers;
 use crate::log::Logger;
 use crate::upgrade;
@@ -29,6 +32,7 @@ pub type ProxyBody = UnsyncBoxBody<Bytes, BoxError>;
 pub struct AppState {
     pub(crate) client: Client<HttpConnector, Incoming>,
     pub(crate) upstream: Upstream,
+    pub(crate) routes: Routes,
     pub(crate) logger: Logger,
     pub(crate) force: CancellationToken,
     pub(crate) upgrades: TaskTracker,
@@ -175,7 +179,11 @@ pub async fn handle(
         );
         return status_response(StatusCode::BAD_REQUEST);
     };
-    let upstream_uri = match state.upstream.absolute_uri(&path_and_query) {
+    let upstream = state
+        .routes
+        .upstream(method.as_str(), path_and_query.as_str())
+        .unwrap_or(&state.upstream);
+    let upstream_uri = match upstream.absolute_uri(&path_and_query) {
         Ok(uri) => uri,
         Err(_) => {
             state.logger.request(
@@ -189,7 +197,7 @@ pub async fn handle(
         }
     };
 
-    headers::filter_request_headers(request.headers_mut(), peer.ip(), state.upstream.authority());
+    headers::filter_request_headers(request.headers_mut(), peer.ip(), upstream.authority());
     *request.uri_mut() = upstream_uri;
     *request.version_mut() = Version::HTTP_11;
 

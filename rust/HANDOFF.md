@@ -16,7 +16,8 @@ Updated: 2026-11-28
 - Blind-index tokens: kept in TypeScript. Node 24.15 uses Unicode 17, Rust 1.100 uses Unicode 18, and stored tokens carry no Unicode or token-format version. See `research/blind-index.md` and ADR-018.
 - Self-update validator: kept in TypeScript. WHATWG URL behavior, the moving official-repo list, and argv-injection string rules stay one source of truth. See `research/self-update.md` and ADR-019.
 - Wave 0 edge: `rust/edge` is a transport-only HTTP/1.1 proxy with 81 native tests on Windows and 82 on Unix, 6 Node parity cases, a mechanical no-buffering check, Docker and topology wiring. A live API/PostgreSQL proof passed signup cookies, RPC, SSE, ZIP export, device WebSocket, revocation, and normalized internal denial through the edge. It has no production traffic path; Caddy remains the public TLS/HTTP2 terminator.
-- Phase 0 health service: `rust/api` owns only `/health` and `/ready` with Node's exact bodies and matrix, a lazy/coalesced PostgreSQL probe, and a Node-read `degraded` flag. 26 native tests pass on Windows and 27 on Unix; 3 Node parity cases pass against real Node routes and disposable PostgreSQL 18. It has no Compose, Caddy, deploy, health-check, or edge wiring.
+- Phase 0 health service: `rust/api` owns only `/health` and `/ready` with Node's exact bodies and matrix, a lazy/coalesced PostgreSQL probe, and a Node-read `degraded` flag. 26 native tests pass on Windows and 27 on Unix; 3 Node parity cases pass against real Node routes and disposable PostgreSQL 18.
+- Phase 1 health topology: `rust/edge` routes only exact raw `GET`/`HEAD` `/health` and `/ready` to `api-health`; every other target stays on Node. The topology Compose stack builds both Rust images, mounts a read-only routes file, and waits for Rust `/ready` through the edge. Production Compose, Caddy, deploy, health checks, and routing are unchanged.
 
 ## First-unit evidence
 
@@ -93,9 +94,21 @@ Updated: 2026-11-28
 - Local PostgreSQL proof: a disposable `postgres:18` container on `127.0.0.1:55439` with synthetic credentials passed the real probe test. The Node parity script passed 3/3: healthy and degraded byte-for-byte, database-unreachable, and degraded plus database-unreachable. It compares status, content type, body bytes, HEAD, query strings, and unknown paths.
 - Parity command: `HEALTH_PARITY=1 DATABASE_URL=postgres://... node --import=tsx --test apps/api/scripts/health-parity.test.mjs`. Without both values it skips with a reason, and it also skips a non-local database host.
 - CI: `rust-api` runs fmt, clippy with `-D warnings`, locked tests, a locked release build, and a `--check` smoke in both test-suite workflows. No PostgreSQL service is used.
-- Remaining Phase 1 gates: app image stage, `api-health` Compose service with no published port, health edge accepting `RouteMode::On` only for exact `GET`/`HEAD` `/health` and `/ready`, a Caddy health handler before the API, startup ordering, one-config rollback, and a full topology proof through Caddy.
+- Remaining Phase 1 gates: a Caddy health handler before the API, production startup ordering, one-config rollback, and a full topology proof through Caddy. The app image stage, `api-health` service, exact edge routing, and disposable Compose wiring are done.
 - Remaining Phase 2 gates: move production `/health` only with a deploy gate checking both Rust `/health` and Node `POST /rpc/health`, and only after external monitors move or accept Rust-only liveness. `/ready` stays blocked until per-replica readiness or a global degraded decision exists.
 - Activation: none. Production Compose, Caddy, deploy scripts, health checks, and edge routing are untouched.
+
+## API health topology evidence
+
+- Edge config: `[upstreams]` names HTTP upstreams; `[routes]` takes a mode string or `{ mode = "on", upstream = "name" }`. `node` is reserved for `RAKAZO_EDGE_UPSTREAM`. Only exact raw `GET`/`HEAD` `/health` and `/ready` may be `on`; `HEAD` uses a `GET` route when no `HEAD` route exists. `off` stays the default and selects no upstream.
+- Rejected configuration: wildcard `on`, any other path or method, `/internal*`, a missing explicit method, an unknown upstream, a duplicate route, an `off` route with an upstream, and `shadow`/`canary`.
+- Forwarding: only the selected absolute URI authority and missing `Host` change. Raw path/query, streamed bodies, headers, cookies, appended `X-Forwarded-For`, upgrades, and `/internal/*` denial are unchanged.
+- Images: `infra/compose/Dockerfile` adds `api-health-build` on pinned Rust 1.100 and `api-health` on pinned Debian bookworm slim, user `65532:65532`, `EXPOSE 3110`.
+- Topology: `docker-compose.topology.yml` adds `api-health-image` and `api-health` with no published port, and mounts `infra/compose/edge-topology.toml` read-only into `edge`. The edge waits for `api-health` health.
+- Tests: 94 edge tests pass on Windows (the Unix-only SIGTERM case was not run here), including exact routing, fallback, HEAD parity, query/method/path denial, header and cookie preservation, and upgrade denial. `rust/api` still passes 26 tests. Testkit typecheck passes.
+- Live slice proof: built `api-health` and `edge` images ran on a Docker network with a synthetic Node API and PostgreSQL 18. Through the edge, `GET`/`HEAD` `/health` and `/ready` returned Rust responses with no Node CORS header, `/ready` returned `503 {"ok":false,"degraded":false,"database":"unreachable"}` after PostgreSQL stopped while `/health` stayed 200, `/health?x=1` and `/api/*` stayed on Node, and `/internal/*` stayed 404.
+- Full Compose gate: `pnpm test:edge-topology` passed on 2026-11-28 with `ok` for exact health and readiness, Node fallback, signup cookies, RPC, SSE, ZIP export, device upgrade and revocation, and `/internal/*` denial. Evidence is `rust/edge/report/topology-proof.json`; the slice's database-unreachable readiness case is recorded there too.
+- Not changed: production Compose, Caddy, deploy gates, container health checks, the updater, and preview/Kubernetes readiness.
 
 ## Important implementation details
 
@@ -132,6 +145,7 @@ The Wave 0 edge must prove itself in topology or preview before any production t
 - Content crypto plan: `docs/superpowers/plans/2026-11-28-content-crypto-rust-port.md`
 - Content artifact plan: `docs/superpowers/plans/2026-11-28-artifact-crypto-rust-port.md`
 - API health plan: `docs/superpowers/plans/2026-11-28-rust-api-health.md`
+- API health topology plan: `docs/superpowers/plans/2026-11-28-api-health-topology.md`
 - API health research: `rust/research/api-health-slice.md`
 - Research: `rust/research/`
 - Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`, `rust/units/content-crypto/`, `rust/edge/`, `rust/api/`

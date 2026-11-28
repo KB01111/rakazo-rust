@@ -73,6 +73,18 @@ USER 65532:65532
 EXPOSE 3100
 CMD ["/usr/local/bin/rakazo-edge"]
 
+# The health slice is built from its own isolated crate and never becomes the default image stage.
+FROM rust:1.100-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS api-health-build
+WORKDIR /api
+COPY --chmod=755 rust/api ./
+RUN cargo build --release --locked
+
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS api-health
+COPY --from=api-health-build /api/target/release/rakazo-api-health /usr/local/bin/rakazo-api-health
+USER 65532:65532
+EXPOSE 3110
+CMD ["/usr/local/bin/rakazo-api-health"]
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 COPY infra/sandboxes/computer/apt-security.sh /tmp/apt-security.sh
 RUN /tmp/apt-security.sh

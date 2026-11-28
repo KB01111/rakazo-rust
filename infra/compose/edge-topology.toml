@@ -1,0 +1,11 @@
+# Topology-only edge routes. The Node API stays the default upstream; only the exact raw targets
+# below leave it. A query string, another method, a trailing slash, an encoded path, or
+# /internal/* never matches and stays on Node.
+
+[upstreams]
+node = "http://api:3100"
+health = "http://api-health:3110"
+
+[routes]
+"GET /health" = { mode = "on", upstream = "health" }
+"GET /ready" = { mode = "on", upstream = "health" }

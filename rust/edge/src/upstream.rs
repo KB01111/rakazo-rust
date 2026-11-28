@@ -5,7 +5,7 @@
 
 use http::uri::{Authority, PathAndQuery, Scheme, Uri};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Upstream {
     uri: Uri,
     authority: Authority,
