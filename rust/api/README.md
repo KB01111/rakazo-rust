@@ -67,7 +67,7 @@ test. Without it that case reports skipped by returning after printing a notice.
 Node parity, against a disposable local PostgreSQL 18:
 
 ```sh
-HEALTH_PARITY=1 DATABASE_URL=postgres://... node --import=tsx --test scripts/api/health-parity.test.mjs
+HEALTH_PARITY=1 DATABASE_URL=postgres://... node --import=tsx --test apps/api/scripts/health-parity.test.mjs
 ```
 
 The parity script skips unless `HEALTH_PARITY=1` is set, `DATABASE_URL` is provided, and the URL

@@ -16,9 +16,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const requireFromApi = createRequire(new URL("../../apps/api/package.json", import.meta.url));
+const requireFromApi = createRequire(new URL("../package.json", import.meta.url));
 const { serve } = requireFromApi("@hono/node-server");
-const { healthRoutes } = await import("../../apps/api/src/http/health.ts");
+const { healthRoutes } = await import("../src/http/health.ts");
 
 // Port 1 is outside the ephemeral range, so the operating system cannot hand it to another server.
 const CLOSED_DATABASE = "postgres://synthetic:synthetic@127.0.0.1:1/synthetic";

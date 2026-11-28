@@ -106,7 +106,7 @@ Tests first:
 
 ## Task 3: Local PostgreSQL proof
 
-Add `scripts/api/health-parity.test.mjs`:
+Add `apps/api/scripts/health-parity.test.mjs`:
 
 - starts Node `healthRoutes` with a stub details/database function on a random port
 - starts the Rust binary with `DATABASE_URL` and `RAKAZO_API_INTERNAL_URL`
@@ -138,7 +138,7 @@ cargo fmt --check --manifest-path rust/api/Cargo.toml
 cargo clippy --manifest-path rust/api/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path rust/api/Cargo.toml --locked
 cargo build --manifest-path rust/api/Cargo.toml --release --locked
-HEALTH_PARITY=1 DATABASE_URL=<local test URL> node --import=tsx --test scripts/api/health-parity.test.mjs
+HEALTH_PARITY=1 DATABASE_URL=<local test URL> node --import=tsx --test apps/api/scripts/health-parity.test.mjs
 rtk pnpm checks
 git diff --check
 ```
