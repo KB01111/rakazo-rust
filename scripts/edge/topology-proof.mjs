@@ -8,12 +8,18 @@ import { createHash, randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 
 const EDGE = (process.env.EDGE_BASE_URL ?? "http://edge:3100").replace(/\/+$/, "");
+const API = (process.env.API_BASE_URL ?? "http://api:3100").replace(/\/+$/, "");
 const configuredOrigin = process.env.BETTER_AUTH_URL ?? process.env.WEB_ORIGIN ?? "";
 if (!configuredOrigin) throw new Error("BETTER_AUTH_URL or WEB_ORIGIN is required");
 const ORIGIN = new URL(configuredOrigin).origin;
 if (!EDGE.startsWith("http://")) throw new Error(`EDGE_BASE_URL must be http:// (got ${EDGE})`);
 
 const cookies = new Map();
+let step = "start";
+const mark = (name) => {
+  step = name;
+  process.stderr.write(`edge proof: ${name}\n`);
+};
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (condition, message) => {
   if (!condition) throw new Error(message);
@@ -119,6 +125,7 @@ function createEventQueue() {
           waiters = waiters.filter((candidate) => candidate !== waiter);
           const timeout = new Error("timed out waiting for an SSE frame");
           timeout.name = "SseTimeoutError";
+          process.stderr.write(`edge proof: sse timeout after ${timeoutMs}ms\n`);
           reject(timeout);
         }, timeoutMs);
         waiter.resolve = () => {
@@ -306,10 +313,12 @@ function zipEntryCount(bytes) {
 }
 
 async function main() {
+  step = "waitForEdge";
   await waitForEdge();
   const report = { edge: EDGE, origin: ORIGIN, steps: {} };
 
   // 1. Signup through the edge. The Set-Cookie must survive and be accepted back.
+  mark("signup");
   const email = `edge-proof-${Date.now()}-${randomBytes(4).toString("hex")}@rakazo.test`;
   const signup = await post(
     "/api/auth/sign-up/email",
@@ -340,6 +349,7 @@ async function main() {
   };
 
   // 2. One RPC through the edge with the cookie from step 1.
+  mark("rpc");
   const me = await rpc("me");
   assert(me.email === email, `me returned ${me.email}, expected ${email}`);
   assert(typeof me.userId === "string" && me.userId.length > 0, "me returned no userId");
@@ -348,8 +358,9 @@ async function main() {
   report.steps.rpc = { procedure: "me", email: me.email, userId: me.userId, spaceId: me.spaceId };
 
   // 3. SSE: first frame quickly, then live preference signals.
+  mark("stream");
   const controller = new AbortController();
-  const stream = await fetch(`${EDGE}/rpc/notifications/subscribe`, {
+  const streamPromise = fetch(`${EDGE}/rpc/notifications/subscribe`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -361,21 +372,41 @@ async function main() {
     body: "{}",
     signal: controller.signal,
   });
-  assert(
-    stream.status === 200,
-    `notifications/subscribe answered ${stream.status}: ${(await stream.text()).slice(0, 500)}`,
+  // ORPC sends the response headers with the first event. Trigger one immediately instead of
+  // waiting for the 20-second heartbeat, which would otherwise keep `fetch` unresolved.
+  await rpc("preferences/update", { chatPreferences: { streamReplies: true } }, space);
+  const headerTimer = setTimeout(
+    () => controller.abort(new Error("stream headers timed out")),
+    5_000,
   );
+  let stream;
+  try {
+    stream = await streamPromise;
+  } finally {
+    clearTimeout(headerTimer);
+  }
+  mark("stream:headers");
+  if (stream.status !== 200) {
+    throw new Error(
+      `notifications/subscribe answered ${stream.status}: ${(await stream.text()).slice(0, 500)}`,
+    );
+  }
   assert(
     (stream.headers.get("content-type") ?? "").startsWith("text/event-stream"),
     `stream content-type is ${stream.headers.get("content-type")}`,
   );
+  mark("stream:queue");
   const queue = createEventQueue();
+  mark("stream:pump-start");
   const pump = pumpSse(stream, queue, controller).catch((error) => {
     queue.fail(error instanceof Error ? error : new Error(String(error)));
   });
+  mark("stream:pump-created");
   const startedAt = Date.now();
+  mark("stream:first-wait");
   const first = await queue.next(3_000);
   const firstFrameMs = Date.now() - startedAt;
+  mark("stream:first");
   assert(
     typeof first.type === "string",
     `first stream frame has no type: ${JSON.stringify(first)}`,
@@ -392,7 +423,7 @@ async function main() {
   }
   queue.drain();
   const live = [];
-  for (const value of [true, false]) {
+  for (const value of [false, true]) {
     await rpc("preferences/update", { chatPreferences: { streamReplies: value } }, space);
     const deadline = Date.now() + 5_000;
     let frame;
@@ -411,8 +442,10 @@ async function main() {
     assert(frame, `no live preferences frame after preferences/update (${value})`);
     live.push(frame.type);
   }
+  mark("stream:live");
   controller.abort();
   await pump.catch(() => undefined);
+  mark("stream:abort");
   const afterAbort = await fetch(`${EDGE}/health`);
   assert(afterAbort.ok, `edge /health failed after the stream abort: ${afterAbort.status}`);
   report.steps.stream = {
@@ -423,6 +456,7 @@ async function main() {
   };
 
   // 4. ZIP export: confirm identity, issue the one-time token, fetch the zip token-only.
+  mark("export");
   const confirmation = await post(
     "/api/auth/confirm-identity",
     { password: "password12" },
@@ -466,6 +500,7 @@ async function main() {
   report.steps.export = { bytes: bytes.length, entries, type, disposition };
 
   // 5. Pair a device, then tunnel the exact upgrade and carry a ping/pong.
+  mark("device");
   const pair = await post(
     "/api/devices/pair",
     { name: "Edge Proof", platform: "linux" },
@@ -547,7 +582,7 @@ async function main() {
     encodedInternal.status === 404,
     `edge /%69nternal/health answered ${encodedInternal.status}, expected 404`,
   );
-  const direct = await fetch("http://api:3100/internal/health");
+  const direct = await fetch(`${API}/internal/health`);
   const directBody = await direct.json().catch(() => undefined);
   assert(
     direct.status === 200 && directBody?.ok === true,
@@ -555,6 +590,7 @@ async function main() {
   );
 
   // 6. Ending the sign-in revokes the device; the edge keeps the 401 revocation header.
+  mark("signout");
   const signOut = await post("/api/auth/sign-out", {}, { origin: ORIGIN, cookie: cookieHeader() });
   assert(
     signOut.response.status === 200,
@@ -600,7 +636,7 @@ try {
   await main();
 } catch (error) {
   console.error(
-    `edge topology proof failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
+    `edge topology proof failed at ${step}: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
   );
   setTimeout(() => process.exit(1), 100);
 }

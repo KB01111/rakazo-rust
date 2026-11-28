@@ -1,0 +1,60 @@
+{
+  "proof": "rust-edge-host-topology",
+  "ok": true,
+  "date": "2026-11-28",
+  "origin": "http://127.0.0.1:3100",
+  "transport": "HTTP/1.1",
+  "steps": {
+    "signup": {
+      "status": 200,
+      "setCookieCount": 2,
+      "cookieNames": ["better-auth.session_token", "rakazo_last_sign_in"],
+      "httpOnly": true
+    },
+    "rpc": {
+      "procedure": "me",
+      "status": 200
+    },
+    "stream": {
+      "contentType": "text/event-stream",
+      "firstFrameMs": 1,
+      "initialTypes": [
+        "artifacts",
+        "computerUpdates",
+        "deploymentModel",
+        "meetings",
+        "organizations",
+        "pages",
+        "preferences",
+        "roster",
+        "routines",
+        "runs"
+      ],
+      "liveFrames": 2,
+      "afterAbort": 200
+    },
+    "export": {
+      "bytes": 761,
+      "entries": 2,
+      "contentType": "application/zip",
+      "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\"",
+      "cacheControl": "no-store"
+    },
+    "device": {
+      "paired": true,
+      "upgrade": 101,
+      "pong": true,
+      "plainGet": 426,
+      "unknownToken": 401,
+      "extraPath": 404,
+      "trailingSlash": 404,
+      "wrongMethod": 404,
+      "revocationHeader": "session-ended"
+    },
+    "edge": {
+      "internalHealth": 404,
+      "encodedInternalHealth": 404,
+      "directInternalHealth": 200
+    }
+  }
+}

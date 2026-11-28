@@ -33,7 +33,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 | Rust toolchain | done (2026-11-26) | `rust/rust-toolchain.toml` pins Rust 1.100.0; wasm target installed. |
 | Rust workspace | scaffolded (2026-11-27) | `rust/edge` is an isolated package with `[workspace]`; a shared workspace is still open. |
 | Whole-app behavior corpus | open | Split API, worker, desktop, web, and mobile by process/topology. |
-| Rust API edge and fallback | topology-only (2026-11-27) | `rust/edge` proxies HTTP/1.1 with raw path/query passthrough, streamed bodies, separate `Set-Cookie` lines, appended `X-Forwarded-For`, a device-upgrade tunnel, `/internal/*` denial, and SIGTERM drain. 81 native tests pass on Windows and 82 on Unix; 6 Node parity cases pass. The topology Compose service has no published port and Caddy has no route. |
+| Rust API edge and fallback | live host proof passed (2026-11-28) | `rust/edge` proxies HTTP/1.1 with raw path/query passthrough, streamed bodies, separate `Set-Cookie` lines, appended `X-Forwarded-For`, a device-upgrade tunnel, `/internal/*` denial, and SIGTERM drain. 81 native tests pass on Windows and 82 on Unix; 6 Node parity cases pass. A real API/PostgreSQL proof passed signup cookies, RPC, SSE, ZIP export, device WebSocket, revocation, and normalized internal denial through the edge. The topology Compose service has no published port and Caddy has no route. |
 
 ### Wave 1: Pure leaf units
 
@@ -177,6 +177,15 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 - `port.rs` is split into focused modules, each below the 1,000-line limit.
 - Lone surrogates use a reversible escape with no finite sentinel capacity; recorded cases cover exhausted old capacity and lone-surrogate trims.
 - The parser corpus covers multiline empty emphasis, JavaScript `maxSource` coercion and quoted attributes without separating whitespace.
+
+## API edge checkpoint
+
+- Crate: `rust/edge`; transport-only HTTP/1.1 proxy behind Caddy.
+- Offline proof: 81 Rust tests on Windows (82 on Unix), 6 Node parity cases, 2 no-buffering checks, fmt, clippy, and release build clean.
+- Live proof: a real API with PostgreSQL 18 ran behind the edge at a real edge origin. Signup returned two `Set-Cookie` lines, cookie RPC succeeded, SSE delivered ten initial signal types and two live preference frames, account export returned a 761-byte ZIP with `no-store`, and the device socket upgraded to 101 with a ping/pong and a 401 `session-ended` after sign-out.
+- Internal denial: `/internal/health` and `/%69nternal/health` returned 404 through the edge while the direct API returned 200.
+- Evidence: `rust/edge/report/topology-proof.json`.
+- Remaining gate: the Compose `test:edge-topology` command still needs a run on a Docker host with prebuilt images; production still needs the edge in `TRUSTED_PROXIES` and a one-config rollback.
 
 ## Open questions
 

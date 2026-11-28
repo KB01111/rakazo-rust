@@ -12,7 +12,7 @@ Updated: 2026-11-27
 - Second unit: `rust/units/core-message-preview` is correctness-proven but performance-held.
 - Preview batch: `normalizeBotMessages` is correctness-proven through a compact bridge DTO but performance-held at production batch sizes; no renderer integration exists.
 - Third unit: `rust/units/api-message-search` is correctness-proven through a typed binary page call. Every measured caller batch is still slower than TypeScript, so the crate stays disabled and API packaging is unchanged.
-- Wave 0 edge: `rust/edge` is a transport-only HTTP/1.1 proxy with 81 native tests on Windows and 82 on Unix, 6 Node parity cases, a mechanical no-buffering check, Docker and topology wiring. It has no traffic path; Caddy remains the public TLS/HTTP2 terminator.
+- Wave 0 edge: `rust/edge` is a transport-only HTTP/1.1 proxy with 81 native tests on Windows and 82 on Unix, 6 Node parity cases, a mechanical no-buffering check, Docker and topology wiring. A live API/PostgreSQL proof passed signup cookies, RPC, SSE, ZIP export, device WebSocket, revocation, and normalized internal denial through the edge. It has no production traffic path; Caddy remains the public TLS/HTTP2 terminator.
 
 ## First-unit evidence
 
@@ -65,7 +65,7 @@ Updated: 2026-11-27
 - Commands: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`, and `cargo build --release --locked` pass. Repository checks are 161/161.
 - Packaging: `infra/compose/Dockerfile` has a named `edge` stage on `rust:1.100-bookworm`; `infra/compose/docker-compose.topology.yml` has an `edge` service with no published port, `read_only`, `cap_drop: ALL`, and `no-new-privileges`. Production Compose and Caddy routing are unchanged. `rust/edge/deny.toml` is checked by `cargo-deny` in the `rust-edge` CI job and dependency-security workflow.
 - Known difference: when a request carries both `Content-Length` and `Transfer-Encoding`, Hyper uses chunked framing and removes `Content-Length`, while Node rejects it. The edge never forwards both. Treat this with the Node/hyper malformed-request risk.
-- Topology-preview blocker: no traffic path exists. The next gate is a full topology or preview run through the edge with signup cookies, RPC SSE, ZIP export, and the device socket; production also needs the edge in `TRUSTED_PROXIES` and a one-config rollback.
+- Topology proof: a host proof through a real edge origin passed signup cookies, RPC, SSE, ZIP export, the device socket, revocation, and `/internal/*` denial against a real API and PostgreSQL 18. Evidence is `rust/edge/report/topology-proof.json`. The Compose `test:edge-topology` command still needs one run on a Docker host with prebuilt images; production also needs the edge in `TRUSTED_PROXIES` and a one-config rollback.
 
 ## Important implementation details
 

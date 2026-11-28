@@ -1,6 +1,7 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "globalPassThroughEnv": [
+    "API_BASE_URL",
     "BETTER_AUTH_URL",
     "COREPACK_ENABLE_DOWNLOAD_PROMPT",
     "EDGE_BASE_URL",
