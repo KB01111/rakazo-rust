@@ -91,29 +91,43 @@ async function rpc(procedure, input, headers = {}) {
 function createEventQueue() {
   const items = [];
   let waiters = [];
+  let failure;
   return {
     push(item) {
+      if (failure) return;
       items.push(item);
       const pending = waiters;
       waiters = [];
-      for (const wake of pending) wake();
+      for (const waiter of pending) waiter.resolve();
+    },
+    fail(error) {
+      if (failure) return;
+      failure = error;
+      const pending = waiters;
+      waiters = [];
+      for (const waiter of pending) waiter.reject(error);
     },
     drain() {
       items.length = 0;
     },
     async next(timeoutMs) {
+      if (failure) throw failure;
       if (items.length) return items.shift();
       return new Promise((resolve, reject) => {
-        let wake;
+        const waiter = {};
         const timer = setTimeout(() => {
-          waiters = waiters.filter((candidate) => candidate !== wake);
+          waiters = waiters.filter((candidate) => candidate !== waiter);
           reject(new Error("timed out waiting for an SSE frame"));
         }, timeoutMs);
-        wake = () => {
+        waiter.resolve = () => {
           clearTimeout(timer);
           resolve(items.shift());
         };
-        waiters.push(wake);
+        waiter.reject = (error) => {
+          clearTimeout(timer);
+          reject(error);
+        };
+        waiters.push(waiter);
       });
     },
   };
@@ -133,29 +147,33 @@ async function pumpSse(response, queue, controller) {
         if (boundary < 0) break;
         const block = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
-        const data = block
-          .split("\n")
+        const lines = block.split("\n");
+        const event = lines
+          .find((line) => line.startsWith("event:"))
+          ?.slice(6)
+          .trim();
+        const data = lines
           .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5).trimStart())
           .join("\n");
         if (!data) continue;
+        if (event === "error") {
+          queue.fail(new Error(`stream error: ${data.slice(0, 500)}`));
+          return;
+        }
         try {
           const parsed = JSON.parse(data);
-          if (parsed?.error) {
-            throw new Error(`stream error: ${JSON.stringify(parsed.error).slice(0, 500)}`);
-          }
           if (parsed && typeof parsed === "object" && "json" in parsed) {
             queue.push(parsed.json);
           }
-        } catch (error) {
-          if (error instanceof Error && error.message.startsWith("stream error:")) throw error;
+        } catch {
           // An unparseable frame is not a signal.
         }
       }
     }
   } catch (error) {
     if (controller.signal.aborted) return;
-    throw error;
+    queue.fail(error instanceof Error ? error : new Error(String(error)));
   }
 }
 
@@ -350,7 +368,9 @@ async function main() {
     `stream content-type is ${stream.headers.get("content-type")}`,
   );
   const queue = createEventQueue();
-  const pump = pumpSse(stream, queue, controller);
+  const pump = pumpSse(stream, queue, controller).catch((error) => {
+    queue.fail(error instanceof Error ? error : new Error(String(error)));
+  });
   const startedAt = Date.now();
   const first = await queue.next(3_000);
   const firstFrameMs = Date.now() - startedAt;
