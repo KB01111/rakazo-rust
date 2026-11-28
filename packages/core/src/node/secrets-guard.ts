@@ -2,6 +2,7 @@ export const DEV_AUTH_SECRET_PLACEHOLDER = "dev-secret-change-me-please-32chars"
 export const DEV_ENCRYPTION_KEY_PLACEHOLDER = "dev-encryption-key";
 export const DEV_SUPERVISOR_TOKEN_PLACEHOLDER = "dev-supervisor-token-change-me-32chars";
 export const DEV_SCREEN_PROXY_SECRET_PLACEHOLDER = "dev-screen-proxy-secret-change-me-32chars";
+export const DEV_AUTH_SIDECAR_TOKEN_PLACEHOLDER = "dev-auth-sidecar-token-change-me-32chars";
 export const EXAMPLE_SUPERVISOR_TOKEN_PLACEHOLDER =
   "replace-with-32-plus-character-supervisor-token";
 export const EXAMPLE_SCREEN_PROXY_SECRET_PLACEHOLDER =
@@ -17,6 +18,7 @@ const RUNTIME_SECRETS_ERROR =
 const DEDICATED_SECRET_PLACEHOLDERS = new Set([
   DEV_SUPERVISOR_TOKEN_PLACEHOLDER,
   DEV_SCREEN_PROXY_SECRET_PLACEHOLDER,
+  DEV_AUTH_SIDECAR_TOKEN_PLACEHOLDER,
   DEV_MEETING_SIGNING_KEY,
   EXAMPLE_SUPERVISOR_TOKEN_PLACEHOLDER,
   EXAMPLE_SCREEN_PROXY_SECRET_PLACEHOLDER,
@@ -128,6 +130,27 @@ export function resolveScreenProxySecret(env: NodeJS.ProcessEnv = process.env): 
     conflictMessage:
       "SCREEN_PROXY_SECRET must differ from BETTER_AUTH_SECRET and SANDBOX_SUPERVISOR_TOKEN.",
     developmentFallback: DEV_SCREEN_PROXY_SECRET_PLACEHOLDER,
+  });
+}
+
+/**
+ * The auth sidecar answers with a signed-in actor, so its bearer credential must not also unlock
+ * cookie signing, content, the sandbox supervisor, the screen proxy, or the updater.
+ */
+export function resolveAuthSidecarToken(env: NodeJS.ProcessEnv = process.env): string {
+  return resolveDedicatedSecret(env, {
+    name: "RAKAZO_AUTH_SIDECAR_TOKEN",
+    conflicts: [
+      "BETTER_AUTH_SECRET",
+      "ENCRYPTION_KEY",
+      "SANDBOX_SUPERVISOR_TOKEN",
+      "SCREEN_PROXY_SECRET",
+      "RAKAZO_UPDATER_TOKEN",
+    ],
+    missingMessage: "Set RAKAZO_AUTH_SIDECAR_TOKEN to a dedicated random auth sidecar credential.",
+    conflictMessage:
+      "RAKAZO_AUTH_SIDECAR_TOKEN must differ from BETTER_AUTH_SECRET, ENCRYPTION_KEY, SANDBOX_SUPERVISOR_TOKEN, SCREEN_PROXY_SECRET, and RAKAZO_UPDATER_TOKEN.",
+    developmentFallback: DEV_AUTH_SIDECAR_TOKEN_PLACEHOLDER,
   });
 }
 

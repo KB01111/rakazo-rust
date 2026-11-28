@@ -110,6 +110,7 @@ import {
   emptyAuthBodyAsJson,
   withAuthLibraryFailures,
 } from "./auth/auth-library-failures.js";
+import { mountAuthSidecar } from "./auth/auth-sidecar.js";
 import { scimDirectory } from "./auth/directory-route.js";
 import { requestSessions } from "./auth/request-session.js";
 import { createAuthResponseAudit } from "./auth/security-audit.js";
@@ -762,6 +763,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     prisma,
   });
   app.use("*", sendRenewedCookies);
+  mountAuthSidecar(app, { env, requestSession });
   // Session and account replies must never be stored by a client or an HTTP cache.
   for (const path of ["/api/auth/*", "/rpc/*"]) {
     app.use(path, async (c, next) => {

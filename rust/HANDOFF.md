@@ -19,6 +19,7 @@ Updated: 2026-11-28
 - Phase 0 health service: `rust/api` owns `/health`, `/ready`, and the exact integration-claims route with Node's exact bodies and matrix, a lazy/coalesced PostgreSQL probe, and a Node-read `degraded` flag. 40 native tests pass on Windows; 3 health parity cases pass against real Node routes and disposable PostgreSQL 18, and the claims parity case passes against Node's real projection and PostgreSQL 18.
 - Phase 1 health topology: `rust/edge` routes only exact raw `GET`/`HEAD` `/health` and `/ready` to `api-health`; every other target stays on Node. The topology Compose stack builds both Rust images, mounts a read-only routes file, and waits for Rust `/ready` through the edge. Production Compose, Caddy, deploy, health checks, and routing are unchanged.
 - Public integration claims: the same `rust/api` service owns exact raw `GET`/`HEAD` `/api/v1/integration-claims` in the disposable topology. It preserves Node's approved-claim query, newest-first dedupe, null/empty website skip, exact JSON, and `cache-control: public, max-age=300`; HEAD has no body, a recognised database outage is a sanitized 503 with `Retry-After: 5`, and other failures are a sanitized 500. The edge sends only the exact raw target to Rust; a query, other method, trailing slash, or encoded path stays Node.
+- Auth sidecar: Node serves a guarded private `POST /internal/auth/session` that reuses `requestSession`, Better Auth, and `requireMembership`. It is token-guarded, private-peer-only, mounted only when configured, and never answers 401. No Rust verifier or route uses it yet.
 
 ## First-unit evidence
 
@@ -120,6 +121,17 @@ Updated: 2026-11-28
 - Topology: `infra/compose/edge-topology.toml` adds only the exact GET route to the existing `health` upstream. `packages/testkit/src/cli/edge-topology.ts` seeds the five synthetic cases in one `psql --single-transaction` statement before the proof. `scripts/edge/topology-proof.mjs` asserts direct Node and edge bodies are equal, one claim publishes `topology-claims` at the newer website, the null-website row is absent, field order is `slug,website`, the cache and content-type headers match, HEAD is empty, and POST, an encoded path, and a query still reach Node.
 - Not changed: production Compose, Caddy, deploy scripts, the updater, container health checks, auth, encryption, and every write path.
 
+## Auth sidecar evidence
+
+- Surface: `apps/api/src/auth/auth-sidecar.ts` adds `POST /internal/auth/session`. Rust will send the client's cookie, authorization, origin, `x-rakazo-space-id`, `x-rakazo-client-build`, `content-length: 0`, and the dedicated `x-rakazo-sidecar-token`; never a body, forwarded header, host override, or `sec-fetch-*`.
+- Guard: POST, empty body, constant-time token comparison, private socket peer with no forwarding or browser headers. Every guard failure is an empty 404. Then an outdated client build is 426, a cross-site cookie is 403, and `requestSession` returns `{"actor":{...},"sessionId":"..."}` or `{"actor":null}`. A database outage is `503 {"refusal":"outage"}` with `Retry-After: 5`; any other failure is `500 {"refusal":"error"}`. There is no 401 path.
+- Renewal and headers: the existing `sendRenewedCookies` middleware forwards only renewed cookies whose names arrived, including on `actor:null`. Every sidecar reply carries `cache-control: no-store`, the global CORS headers, `x-rakazo-build` when available, and no token.
+- Secret: `resolveAuthSidecarToken` requires at least 32 characters outside local tests, rejects the five reused secrets, and has a development-only placeholder. `authSidecarToken` mounts the route only when set; production without it leaves the route absent. Production Compose does not pass the token in this phase.
+- Shared peer rule: `apps/api/src/http/private-peer.ts` backs `/internal/health` and the sidecar. It allows in-process and private peers, unmaps IPv4-mapped addresses, and refuses public peers, `forwarded`, `x-forwarded-*`, `x-real-ip`, and `sec-fetch-*`.
+- Verification: `pnpm --filter @rakazo/api check`, `pnpm --filter @rakazo/core check`, the focused 30-test Node suite, and `pnpm checks` 164/164 pass. The PostgreSQL sidecar suite ran against a disposable PostgreSQL 18 database with all 333 migrations and covers cookie and bearer actors, foreign Space, no membership, signed out, deactivated, renewal filtering, `actor:null` renewal, 426, 403, an injected membership connection failure, and `/rpc/me` renewal parity. `git diff --check` is clean. Full detail is in `.superpowers/sdd/auth-sidecar/task-1-report.md`.
+- Mechanical check: `scripts/checks/no-internal-publication.test.mjs` rejects an `/internal` Caddy matcher and pins the Rust edge's pre-routing denial and exact route allowlist.
+- Not changed: no Rust crate, edge route, topology or Compose service, Caddy route, deploy gate, container health check, production traffic, or vendor-specific OIDC code.
+
 ## Important implementation details
 
 - `httpUrl` is TypeScript-only. Only the five recorded contracts-text exports may be claimed as ported.
@@ -157,6 +169,8 @@ The Wave 0 edge must prove itself in topology or preview before any production t
 - API health plan: `docs/superpowers/plans/2026-11-28-rust-api-health.md`
 - API health topology plan: `docs/superpowers/plans/2026-11-28-api-health-topology.md`
 - API health research: `rust/research/api-health-slice.md`
+- Auth sidecar design: `rust/research/auth-boundary.md`
+- Auth sidecar plan: `docs/superpowers/plans/2026-11-28-auth-sidecar.md`
 - Research: `rust/research/`
 - Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`, `rust/units/content-crypto/`, `rust/edge/`, `rust/api/`
 

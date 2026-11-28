@@ -94,6 +94,10 @@ describe("health routes", () => {
     const proxied: Record<string, string>[] = [
       { "x-forwarded-for": "203.0.113.7" },
       { forwarded: "for=203.0.113.7;proto=https" },
+      { "x-real-ip": "203.0.113.7" },
+      { "x-forwarded-host": "app.example.test" },
+      { "x-forwarded-proto": "https" },
+      { "sec-fetch-site": "cross-site" },
     ];
     for (const headers of proxied) {
       const response = await app.request("/internal/health", { headers });

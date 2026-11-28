@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEV_AUTH_SIDECAR_TOKEN_PLACEHOLDER } from "@rakazo/core/node/secrets-guard";
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadEnv, parseExtraAuthOrigins, withEnvOverrides } from "./env.js";
@@ -217,6 +218,37 @@ describe("loadEnv", () => {
     expect(env.sandboxSupervisorToken).toBeUndefined();
     expect(env.screenProxySecret).toBe("prod-screen-proxy-secret-with-enough-length");
     expect(env.apiHost).toBe("0.0.0.0");
+  });
+
+  it("validates the auth sidecar token, with a development fallback", () => {
+    expect(loadEnv(base).authSidecarToken).toBe(DEV_AUTH_SIDECAR_TOKEN_PLACEHOLDER);
+    expect(
+      loadEnv({
+        DATABASE_URL: base.DATABASE_URL,
+        NODE_ENV: "production",
+        BETTER_AUTH_SECRET: "prod-auth-secret-with-enough-length",
+        ENCRYPTION_KEY: "prod-encryption-key-with-enough-length",
+        SCREEN_PROXY_SECRET: "prod-screen-proxy-secret-with-enough-length",
+        SANDBOX_PROVIDER: "e2b",
+      }).authSidecarToken,
+    ).toBeUndefined();
+    expect(
+      loadEnv({
+        ...base,
+        RAKAZO_AUTH_SIDECAR_TOKEN: "configured-auth-sidecar-token-0123456789",
+      }).authSidecarToken,
+    ).toBe("configured-auth-sidecar-token-0123456789");
+    expect(() =>
+      loadEnv({
+        DATABASE_URL: base.DATABASE_URL,
+        NODE_ENV: "production",
+        BETTER_AUTH_SECRET: "prod-auth-secret-with-enough-length",
+        ENCRYPTION_KEY: "prod-encryption-key-with-enough-length",
+        SCREEN_PROXY_SECRET: "prod-screen-proxy-secret-with-enough-length",
+        SANDBOX_PROVIDER: "e2b",
+        RAKAZO_AUTH_SIDECAR_TOKEN: "too-short",
+      }),
+    ).toThrow(/RAKAZO_AUTH_SIDECAR_TOKEN/);
   });
 
   it("encrypts content on servers by default and fails startup on an invalid switch", () => {

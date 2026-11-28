@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   DEV_AUTH_SECRET_PLACEHOLDER,
+  DEV_AUTH_SIDECAR_TOKEN_PLACEHOLDER,
   DEV_ENCRYPTION_KEY_PLACEHOLDER,
   DEV_SCREEN_PROXY_SECRET_PLACEHOLDER,
   DEV_SUPERVISOR_TOKEN_PLACEHOLDER,
   encryptionKeyWarning,
   hasValidBearerToken,
   resolveAuthSecret,
+  resolveAuthSidecarToken,
   resolveContentEncryption,
   resolveEncryptionKey,
   resolveScreenProxySecret,
@@ -248,6 +250,53 @@ describe("secrets-guard", () => {
         RAKAZO_UPDATER_TOKEN: "too-short",
       }),
     ).toThrow(/at least 32 characters/);
+  });
+
+  it("resolves a dedicated auth sidecar token", () => {
+    expect(
+      resolveAuthSidecarToken({
+        NODE_ENV: "production",
+        RAKAZO_AUTH_SIDECAR_TOKEN: "prod-auth-sidecar-token-with-enough-length",
+      }),
+    ).toBe("prod-auth-sidecar-token-with-enough-length");
+    expect(resolveAuthSidecarToken({ NODE_ENV: "test" })).toBe(DEV_AUTH_SIDECAR_TOKEN_PLACEHOLDER);
+  });
+
+  it("refuses a missing, short, or placeholder auth sidecar token in production", () => {
+    expect(() => resolveAuthSidecarToken({ NODE_ENV: "production" })).toThrow(
+      /RAKAZO_AUTH_SIDECAR_TOKEN/,
+    );
+    expect(() =>
+      resolveAuthSidecarToken({
+        NODE_ENV: "production",
+        RAKAZO_AUTH_SIDECAR_TOKEN: "too-short",
+      }),
+    ).toThrow(/at least 32 characters/);
+    expect(() =>
+      resolveAuthSidecarToken({
+        NODE_ENV: "production",
+        RAKAZO_AUTH_SIDECAR_TOKEN: DEV_AUTH_SIDECAR_TOKEN_PLACEHOLDER,
+      }),
+    ).toThrow(/RAKAZO_AUTH_SIDECAR_TOKEN/);
+  });
+
+  it("keeps the auth sidecar token independent from every other dedicated secret", () => {
+    const shared = "shared-secret-with-enough-length-for-every-check";
+    for (const name of [
+      "BETTER_AUTH_SECRET",
+      "ENCRYPTION_KEY",
+      "SANDBOX_SUPERVISOR_TOKEN",
+      "SCREEN_PROXY_SECRET",
+      "RAKAZO_UPDATER_TOKEN",
+    ]) {
+      expect(() =>
+        resolveAuthSidecarToken({
+          NODE_ENV: "test",
+          RAKAZO_AUTH_SIDECAR_TOKEN: shared,
+          [name]: shared,
+        }),
+      ).toThrow(/must differ/);
+    }
   });
 
   it("compares raw strings in constant time", () => {

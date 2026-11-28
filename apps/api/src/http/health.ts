@@ -1,8 +1,7 @@
-import { isPrivateNetworkAddress } from "@rakazo/contracts/network-host";
 import type { PrismaClient } from "@rakazo/db";
 import { logSinkHealth } from "@rakazo/logging";
 import { Hono } from "hono";
-import { socketPeer } from "./socket-peer.js";
+import { isPrivatePeerRequest } from "./private-peer.js";
 
 /**
  * `/health` is public liveness, so it stays a constant body. Deployment details are for
@@ -39,22 +38,15 @@ export function healthRoutes(
   });
   app.get("/health", (c) => c.json({ ok: true }));
   app.get("/internal/health", (c) => {
-    if (c.req.header("x-forwarded-for") || c.req.header("forwarded")) return c.notFound();
     // The peer check also covers a proxy that adds no forwarding header. An in-process request
     // (a test, or the app asking itself) has no peer.
-    const peer = socketPeer(c);
-    if (peer !== undefined && !isPrivateNetworkAddress(unmapped(peer))) return c.notFound();
+    if (!isPrivatePeerRequest(c)) return c.notFound();
     return c.json({ ok: true, ...details(), telemetry: logSinkHealth() });
   });
   return app;
 }
 
 export const DATABASE_CHECK_TIMEOUT_MS = 1500;
-
-/** A dual-stack listener reports IPv4 peers as `::ffff:a.b.c.d`. */
-function unmapped(address: string): string {
-  return address.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
-}
 
 /** Readiness callers poll with short timeouts, so a hung database counts as unreachable. */
 async function withinDeadline(check: Promise<boolean>) {

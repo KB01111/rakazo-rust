@@ -40,7 +40,9 @@ import {
   sandboxCommandTimeoutExceedsMax,
 } from "@rakazo/core/node/sandbox-command";
 import {
+  isDevSecretAllowed,
   resolveAuthSecret,
+  resolveAuthSidecarToken,
   resolveContentEncryption,
   resolveEncryptionKey,
   resolveScreenProxySecret,
@@ -62,6 +64,8 @@ export interface AppEnv extends MessagingEnvironmentValues {
   social?: SocialAuthConfig;
   /** Bearer token the identity provider presents to provision accounts over SCIM. */
   scimBearerToken?: string;
+  /** Dedicated token the Rust auth sidecar presents; the sidecar mounts only when set. */
+  authSidecarToken?: string;
   nodeEnv: string;
   desktopStackToken?: string;
   databaseUrl: string;
@@ -267,6 +271,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   if (scimBearerToken && (scimBearerToken.length < 32 || /\s/.test(scimBearerToken)))
     throw new Error("SCIM_BEARER_TOKEN must be at least 32 characters with no spaces");
   const authSecret = resolveAuthSecret(source);
+  const authSidecarToken = optional(source.RAKAZO_AUTH_SIDECAR_TOKEN);
   const webOrigin = webOriginFromEnv(source);
   const sandboxProvider = resolveSandboxProvider(source);
   const cloudAgentProvider = resolveCloudAgentProvider(source);
@@ -278,6 +283,10 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     oidc,
     social,
     scimBearerToken,
+    // A configured sidecar is validated in every mode; absent, it is mounted only where local
+    // development's placeholder secrets are allowed, so production leaves the route off.
+    authSidecarToken:
+      authSidecarToken || isDevSecretAllowed(source) ? resolveAuthSidecarToken(source) : undefined,
     nodeEnv: source.NODE_ENV ?? "",
     databaseUrl: required(source, "DATABASE_URL"),
     realtimeDatabaseUrl: source.REALTIME_DATABASE_URL ?? required(source, "DATABASE_URL"),
