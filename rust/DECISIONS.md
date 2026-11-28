@@ -189,3 +189,13 @@ Context: `self-update.ts` is cold code whose value is exact WHATWG URL and JavaS
 Decision: Keep repository URL parsing, identity, official detection, constants, and supervisor helpers in TypeScript. A future port may take only branch, commit, and porcelain validation with an explicit JavaScript-whitespace deny set and UTF-16 lengths.
 
 Consequences: The updater keeps one source of truth for security-sensitive validation until the updater process itself moves to Rust.
+
+## ADR-020: Use external identity providers through generic OIDC
+
+Status: accepted (2026-11-28)
+
+Context: The requested auth provider can front sign-in, but replacing Better Auth would break existing passwords, passkeys, sessions, organizations, SCIM, cookies, and self-hosted operation. Provider-specific Rust auth would also duplicate identity and session rules.
+
+Decision: Keep Better Auth as the sole session and membership authority. External providers, including Clerk, are configured only through the existing generic OIDC path. No vendor-specific code, variable, route, UI copy, or shared contract is added. Rust talks to the guarded Node session sidecar for actor resolution.
+
+Consequences: Any OIDC-capable provider can be used without forking auth. A deployment that does not configure OIDC keeps its existing sign-in methods. Provider-neutrality and self-hosting remain intact.

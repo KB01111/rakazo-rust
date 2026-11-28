@@ -18,7 +18,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 ## Decision index
 
-- ADR-001 through ADR-019: see `DECISIONS.md`.
+- ADR-001 through ADR-020: see `DECISIONS.md`.
 - Port rules: see `RULES.md`.
 - Domain names: see `GLOSSARY.md`.
 - Research: see `research/`.
