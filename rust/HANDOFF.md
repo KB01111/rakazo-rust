@@ -16,6 +16,7 @@ Updated: 2026-11-28
 - Blind-index tokens: kept in TypeScript. Node 24.15 uses Unicode 17, Rust 1.100 uses Unicode 18, and stored tokens carry no Unicode or token-format version. See `research/blind-index.md` and ADR-018.
 - Self-update validator: kept in TypeScript. WHATWG URL behavior, the moving official-repo list, and argv-injection string rules stay one source of truth. See `research/self-update.md` and ADR-019.
 - Wave 0 edge: `rust/edge` is a transport-only HTTP/1.1 proxy with 81 native tests on Windows and 82 on Unix, 6 Node parity cases, a mechanical no-buffering check, Docker and topology wiring. A live API/PostgreSQL proof passed signup cookies, RPC, SSE, ZIP export, device WebSocket, revocation, and normalized internal denial through the edge. It has no production traffic path; Caddy remains the public TLS/HTTP2 terminator.
+- Phase 0 health service: `rust/api` owns only `/health` and `/ready` with Node's exact bodies and matrix, a lazy/coalesced PostgreSQL probe, and a Node-read `degraded` flag. 26 native tests pass on Windows and 27 on Unix; 3 Node parity cases pass against real Node routes and disposable PostgreSQL 18. It has no Compose, Caddy, deploy, health-check, or edge wiring.
 
 ## First-unit evidence
 
@@ -82,6 +83,20 @@ Updated: 2026-11-28
 - Known difference: when a request carries both `Content-Length` and `Transfer-Encoding`, Hyper uses chunked framing and removes `Content-Length`, while Node rejects it. The edge never forwards both. Treat this with the Node/hyper malformed-request risk.
 - Topology proof: a host proof through a real edge origin passed signup cookies, RPC, SSE, ZIP export, the device socket, revocation, and `/internal/*` denial against a real API and PostgreSQL 18. Evidence is `rust/edge/report/topology-proof.json`. The Compose `test:edge-topology` command still needs one run on a Docker host with prebuilt images; production also needs the edge in `TRUSTED_PROXIES` and a one-config rollback.
 
+## API health evidence
+
+- Crate: `rust/api`; binary `rakazo-api-health`; isolated `[workspace]`; edition 2024; `rust-version = "1.97"`; built and checked with Rust 1.100.0.
+- Surface: exactly `GET`/`HEAD` `/health` and `/ready`; other methods and paths are 404. `/health` is constant `{"ok":true}` with no database or Node access. `/ready` emits `ok`, `degraded`, `database` in that order and matches Node's 200/503 matrix, including both failure fields.
+- PostgreSQL: the pool is created with `connect_lazy_with`, so startup binds and `/health` answers before any connection. Each probe runs a transaction with `SET LOCAL statement_timeout = 1500` and `SELECT 1` under a 1500ms deadline. One probe is shared by concurrent `/ready` callers; the mutex is not held across an await.
+- Degraded: `GET {RAKAZO_API_INTERNAL_URL}/internal/health` with no forwarding headers under a 500ms budget. Failure, timeout, non-200, missing `degraded`, or a non-boolean value means degraded.
+- Native tests: 26 pass on Windows (27 on Unix, where the SIGTERM process test runs), covering the matrix, exact body bytes and field order, HEAD, 404s, `/health` with an unreachable database, lazy first use, probe failure and timeout, coalescing, degraded failures, `--check`, and secret-free errors.
+- Local PostgreSQL proof: a disposable `postgres:18` container on `127.0.0.1:55439` with synthetic credentials passed the real probe test. The Node parity script passed 3/3: healthy and degraded byte-for-byte, database-unreachable, and degraded plus database-unreachable. It compares status, content type, body bytes, HEAD, query strings, and unknown paths.
+- Parity command: `HEALTH_PARITY=1 DATABASE_URL=postgres://... node --import=tsx --test scripts/api/health-parity.test.mjs`. Without both values it skips with a reason, and it also skips a non-local database host.
+- CI: `rust-api` runs fmt, clippy with `-D warnings`, locked tests, a locked release build, and a `--check` smoke in both test-suite workflows. No PostgreSQL service is used.
+- Remaining Phase 1 gates: app image stage, `api-health` Compose service with no published port, health edge accepting `RouteMode::On` only for exact `GET`/`HEAD` `/health` and `/ready`, a Caddy health handler before the API, startup ordering, one-config rollback, and a full topology proof through Caddy.
+- Remaining Phase 2 gates: move production `/health` only with a deploy gate checking both Rust `/health` and Node `POST /rpc/health`, and only after external monitors move or accept Rust-only liveness. `/ready` stays blocked until per-replica readiness or a global degraded decision exists.
+- Activation: none. Production Compose, Caddy, deploy scripts, health checks, and edge routing are untouched.
+
 ## Important implementation details
 
 - `httpUrl` is TypeScript-only. Only the five recorded contracts-text exports may be claimed as ported.
@@ -100,7 +115,7 @@ Updated: 2026-11-28
 
 ## Next unit
 
-The Wave 0 edge must prove itself in topology or preview before any production traffic moves: run signup cookies, RPC SSE, ZIP export, and the device socket through Caddy to the edge, then add the edge to `TRUSTED_PROXIES` with a one-config rollback. Do not port another JSON-shaped server projection or another tiny leaf for speed. The next code unit needs a caller that does substantially more per crossing, or it should stay in TypeScript. Before any production call, decide whether the API should ship a Wasm module at all; that packaging change is separate from this proof crate. Keep all proof crates disabled until a caller-inclusive integration proves neutral or faster. Perform a read-only scope review and get user approval before bridging. Do not combine `markdown-plain.ts` and `message-quote.ts`: quote derivation needs a proven Rust CommonMark/GFM dependency and renderer-parity corpus. Content crypto, including the artifact stream, is proven only at the primitive boundary: next is a caller-level benchmark and a bridge decision that keeps the key ring, async `keyFor`, artifact stores, and Prisma in TypeScript. `$sealed` JSON needs a serialized boundary; blind-index tokens are blocked until token/Unicode versioning exists (ADR-018).
+The Wave 0 edge must prove itself in topology or preview before any production traffic moves: run signup cookies, RPC SSE, ZIP export, and the device socket through Caddy to the edge, then add the edge to `TRUSTED_PROXIES` with a one-config rollback. The health slice follows the same rule: Phase 1 adds only the image, `api-health` service, exact `/health` and `/ready` routing, Caddy handler, ordering, rollback, and a topology proof; Phase 2 may move production `/health` only with the dual Node and Rust deploy gate and moved monitors. `/ready` waits for a per-replica or global degraded decision. Do not port another JSON-shaped server projection or another tiny leaf for speed. The next code unit needs a caller that does substantially more per crossing, or it should stay in TypeScript. Before any production call, decide whether the API should ship a Wasm module at all; that packaging change is separate from this proof crate. Keep all proof crates disabled until a caller-inclusive integration proves neutral or faster. Perform a read-only scope review and get user approval before bridging. Do not combine `markdown-plain.ts` and `message-quote.ts`: quote derivation needs a proven Rust CommonMark/GFM dependency and renderer-parity corpus. Content crypto, including the artifact stream, is proven only at the primitive boundary: next is a caller-level benchmark and a bridge decision that keeps the key ring, async `keyFor`, artifact stores, and Prisma in TypeScript. `$sealed` JSON needs a serialized boundary; blind-index tokens are blocked until token/Unicode versioning exists (ADR-018).
 
 ## References
 
@@ -116,7 +131,9 @@ The Wave 0 edge must prove itself in topology or preview before any production t
 - API edge plan: `docs/superpowers/plans/2026-11-27-api-edge-rust-proxy.md`
 - Content crypto plan: `docs/superpowers/plans/2026-11-28-content-crypto-rust-port.md`
 - Content artifact plan: `docs/superpowers/plans/2026-11-28-artifact-crypto-rust-port.md`
+- API health plan: `docs/superpowers/plans/2026-11-28-rust-api-health.md`
+- API health research: `rust/research/api-health-slice.md`
 - Research: `rust/research/`
-- Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`, `rust/units/content-crypto/`, `rust/edge/`
+- Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`, `rust/units/content-crypto/`, `rust/edge/`, `rust/api/`
 
 Load the `rust-anything` skill and read `whole-app.md` before continuing.

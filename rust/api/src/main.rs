@@ -1,0 +1,160 @@
+//! `rakazo-api-health` process entry point.
+
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
+use std::ffi::OsString;
+use std::io::{self, ErrorKind, Write as _};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use rakazo_api_health::config::Config;
+use rakazo_api_health::db::Database;
+use rakazo_api_health::degraded::Degraded;
+use rakazo_api_health::health::{self, HealthState};
+use serde_json::json;
+use tokio::net::TcpListener;
+use tokio::runtime::Builder;
+
+fn main() -> ExitCode {
+    let runtime = match Builder::new_multi_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            emit_error(&format!("cannot start async runtime: {error}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(std::env::args_os().skip(1).collect())) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            emit_error(&error.to_string());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse_arguments<I>(arguments: I) -> Result<bool, std::io::Error>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let arguments = arguments
+        .into_iter()
+        .map(|argument| {
+            argument.into_string().map_err(|_| {
+                std::io::Error::new(ErrorKind::InvalidInput, "arguments must be valid Unicode")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    match arguments.as_slice() {
+        [] => Ok(false),
+        [argument] if argument == "--check" => Ok(true),
+        _ => Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "usage: rakazo-api-health [--check]",
+        )),
+    }
+}
+
+async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>> {
+    let check = parse_arguments(arguments)?;
+    let config = Config::from_env()?;
+    if check {
+        emit_line(&json!({ "event": "check", "ok": true }).to_string());
+        return Ok(());
+    }
+
+    let database = Database::new(&config)?;
+    let degraded = Degraded::new(&config.internal_health_url())?;
+    // Registered before listening, so a supervisor that sends SIGTERM on the listening line
+    // cannot hit the default disposition.
+    let termination = termination_requested()?;
+    let state = HealthState::new(Some(database.probe()), Arc::new(degraded));
+
+    let listener = TcpListener::bind(config.listen).await?;
+    let address = listener.local_addr()?;
+    emit_line(&json!({ "event": "listening", "address": address.to_string() }).to_string());
+    axum::serve(listener, health::router(state))
+        .with_graceful_shutdown(termination)
+        .await?;
+    Ok(())
+}
+
+fn emit_line(line: &str) {
+    let mut stdout = io::stdout().lock();
+    let _ = writeln!(stdout, "{line}");
+    let _ = stdout.flush();
+}
+
+fn emit_error(message: &str) {
+    let line = json!({ "event": "error", "message": message }).to_string();
+    let mut stderr = io::stderr().lock();
+    let _ = writeln!(stderr, "{line}");
+    let _ = stderr.flush();
+}
+
+#[cfg(unix)]
+fn termination_requested() -> io::Result<impl std::future::Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    Ok(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    })
+}
+
+#[cfg(not(unix))]
+fn termination_requested() -> io::Result<impl std::future::Future<Output = ()>> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::parse_arguments;
+
+    #[test]
+    fn parses_the_supported_argument_set() {
+        assert!(!parse_arguments(Vec::<OsString>::new()).unwrap());
+        assert!(parse_arguments(vec![OsString::from("--check")]).unwrap());
+    }
+
+    #[test]
+    fn rejects_unknown_arguments() {
+        let error = parse_arguments(vec![OsString::from("--other")]).unwrap_err();
+        assert!(error.to_string().contains("usage"));
+    }
+
+    #[test]
+    fn rejects_non_unicode_arguments_without_panicking() {
+        let error = parse_arguments(vec![non_unicode_os()]).unwrap_err();
+        assert!(error.to_string().contains("valid Unicode"));
+    }
+
+    fn non_unicode_os() -> OsString {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(vec![0xff])
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            OsString::from_wide(&[0xd800])
+        }
+    }
+}

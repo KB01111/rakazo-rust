@@ -10,9 +10,9 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 - Repository: `main` at `0b27f148b2274eb4ebc580923ed1a51f73a15157`.
 - Analyzer: 566 units; 240 ready, 188 caution, 3 blocked, 135 keep, 1 parse error.
-- Rust crates: four proof crates at `rust/units/contracts-text`, `rust/units/core-message-preview`, `rust/units/api-message-search` and `rust/units/content-crypto`, plus the Wave 0 transport edge at `rust/edge`; no production unit enabled and no traffic routed.
+- Rust crates: four proof crates at `rust/units/contracts-text`, `rust/units/core-message-preview`, `rust/units/api-message-search` and `rust/units/content-crypto`, the Wave 0 transport edge at `rust/edge`, and the Phase 0 health service at `rust/api`; no production unit enabled and no traffic routed.
 - First approved approach: Rust core plus compatibility islands.
-- Current phase: the `rkz1` text AEAD, local space-key wrap formats, and `RKZA\x01` artifact stream are byte- and error-proven against TypeScript through a test-only CLI, but the key ring, Prisma, artifact stores, policy and every caller stay TypeScript and no benchmark exists. API message-search projection is correctness-proven through a typed binary page call; every caller-level measurement is still slower than TypeScript, so the crate stays disabled and the API keeps its current JavaScript build. The Wave 0 API edge is built and conformance-tested behind no traffic path.
+- Current phase: the `rkz1` text AEAD, local space-key wrap formats, and `RKZA\x01` artifact stream are byte- and error-proven against TypeScript through a test-only CLI, but the key ring, Prisma, artifact stores, policy and every caller stay TypeScript and no benchmark exists. API message-search projection is correctness-proven through a typed binary page call; every caller-level measurement is still slower than TypeScript, so the crate stays disabled and the API keeps its current JavaScript build. The Wave 0 API edge is built and conformance-tested behind no traffic path. The Phase 0 health service is built and Node-parity-proven against local PostgreSQL, also behind no traffic path.
 - Whole-app HTTP recording: pending a reproducible local API/database harness.
 - Front door: the Wave 0 Rust edge exists but has no production route; Caddy remains the public TLS/HTTP2 terminator.
 
@@ -34,6 +34,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 | Rust workspace | scaffolded (2026-11-27) | `rust/edge` is an isolated package with `[workspace]`; a shared workspace is still open. |
 | Whole-app behavior corpus | open | Split API, worker, desktop, web, and mobile by process/topology. |
 | Rust API edge and fallback | live host proof passed (2026-11-28) | `rust/edge` proxies HTTP/1.1 with raw path/query passthrough, streamed bodies, separate `Set-Cookie` lines, appended `X-Forwarded-For`, a device-upgrade tunnel, `/internal/*` denial, and SIGTERM drain. 81 native tests pass on Windows and 82 on Unix; 6 Node parity cases pass. A real API/PostgreSQL proof passed signup cookies, RPC, SSE, ZIP export, device WebSocket, revocation, and normalized internal denial through the edge. The topology Compose service has no published port and Caddy has no route. |
+| API health and readiness slice | offline and local-PostgreSQL proven (2026-11-28) | `rust/api` owns only `GET`/`HEAD` `/health` and `/ready` with Node's exact matrix and field order. 26 native tests pass on Windows (27 on Unix, adding SIGTERM). 3 Node parity cases pass against a real Node `healthRoutes` and a disposable PostgreSQL 18. No Compose, Caddy, deploy, health-check, or edge change. |
 
 ### Wave 1: Pure leaf units
 
@@ -207,6 +208,19 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 - Internal denial: `/internal/health` and `/%69nternal/health` returned 404 through the edge while the direct API returned 200.
 - Evidence: `rust/edge/report/topology-proof.json`.
 - Remaining gate: the Compose `test:edge-topology` command still needs a run on a Docker host with prebuilt images; production still needs the edge in `TRUSTED_PROXIES` and a one-config rollback.
+
+## API health checkpoint
+
+- Crate: `rust/api`; binary `rakazo-api-health`; isolated `[workspace]`; edition 2024; `rust-version = "1.97"`; built and checked with Rust 1.100.0.
+- Surface: exactly `GET`/`HEAD` `/health` and `/ready`; every other method or path is 404. `/health` is `200 {"ok":true}` and never reads the database or calls Node. `/ready` emits `ok`, `degraded`, `database` in that order and returns 200/503 in Node's matrix.
+- Probes: PostgreSQL uses a lazy SQLx pool, a transaction with `SET LOCAL statement_timeout = 1500` and `SELECT 1`, and a 1500ms deadline. Concurrent readiness requests share one in-flight probe without holding the mutex across an await. `degraded` is read from Node's `GET /internal/health` with no forwarding headers and a 500ms budget; failure, timeout, non-200, or malformed JSON means degraded.
+- Native tests: 26 pass on Windows (27 on Unix, adding a real SIGTERM process test). Coverage includes every readiness matrix row, exact field order and body bytes, HEAD parity, unknown methods and paths, `/health` during an unreachable database, lazy first use, probe failure and timeout, coalesced concurrent probes, no forwarding headers, degraded failure modes, `--check`, and secret-free errors.
+- Real PostgreSQL: the probe transaction succeeds against a disposable PostgreSQL 18 container on `127.0.0.1:55439`; a silent server and a closed port both report unreachable within the deadline.
+- Node parity: `HEALTH_PARITY=1 DATABASE_URL=<local> node --import=tsx --test scripts/api/health-parity.test.mjs` passes 3/3 against the real Node `healthRoutes`. It compares healthy, degraded, database-unreachable, and combined readiness, plus HEAD, query strings, and unknown paths. Without `HEALTH_PARITY=1` and a local `DATABASE_URL`, all three cases skip with a clear reason; the script also skips a non-local database host.
+- CI: `rust-api` runs fmt, clippy with `-D warnings`, locked tests, a locked release build, and a `--check` smoke in both test-suite workflows. It needs no PostgreSQL service. Repository checks pass.
+- Remaining Phase 1 gates: an app image stage, an `api-health` Compose service with no published port, the health edge with `RouteMode::On` only for exact `GET`/`HEAD` `/health` and `/ready`, a Caddy health handler before the API, startup ordering, a one-config rollback, and a topology proof through Caddy.
+- Remaining Phase 2 gates: production `/health` only after a deploy gate checks both Rust `/health` and Node `POST /rpc/health`, and only with external monitors moved or explicitly accepting Rust-only liveness. `/ready` stays blocked until per-replica readiness or a global degraded decision exists; delegating `degraded` to Node makes this service non-per-replica.
+- Activation: none. Production Compose, Caddy, deploy scripts, container health checks, and edge routing are unchanged.
 
 ## Open questions
 

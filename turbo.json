@@ -2,11 +2,13 @@
   "$schema": "https://turbo.build/schema.json",
   "globalPassThroughEnv": [
     "API_BASE_URL",
+    "API_HEALTH_BIN",
     "BETTER_AUTH_URL",
     "CONTENT_CRYPTO_CLI",
     "COREPACK_ENABLE_DOWNLOAD_PROMPT",
     "EDGE_BASE_URL",
     "EDGE_BIN",
+    "HEALTH_PARITY",
     "WEB_ORIGIN"
   ],
   "globalDependencies": ["scripts/build-server.mjs", "tsconfig.base.json"],
