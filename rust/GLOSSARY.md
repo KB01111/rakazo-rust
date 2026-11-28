@@ -17,6 +17,8 @@
 | MCP App | HTML/JavaScript UI rendered in a sandboxed iframe. | Browser island |
 | RLS | PostgreSQL row-level security enforcing Space/user context. | `RlsContext` on the active connection/transaction |
 | Sealed value | Encrypted or wrapped persisted value with a versioned format. | `SealedValue` |
+| Content ciphertext | `rkz1:` AES-256-GCM text value bound to its table, column, row, owner, and Space. | `content-crypto` crate; TypeScript remains authoritative |
+| Space key wrap | A 32-byte data key sealed under a master key, bound to the Space id and key version. | `WrappedKey` in `rust/units/content-crypto` |
 | Front door | Rust-owned process entry point that routes to Rust or the original fallback. | `rust/app` |
 | Edge | Transport-only HTTP/1.1 proxy in front of the API, behind Caddy. | `rust/edge`, binary `rakazo-edge` |
 | Route mode | Per-route switch between proxying, shadowing, canarying, and Rust ownership. Wave 0 implements only `off`. | `RouteMode` |

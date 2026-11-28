@@ -3,6 +3,7 @@
   "globalPassThroughEnv": [
     "API_BASE_URL",
     "BETTER_AUTH_URL",
+    "CONTENT_CRYPTO_CLI",
     "COREPACK_ENABLE_DOWNLOAD_PROMPT",
     "EDGE_BASE_URL",
     "EDGE_BIN",

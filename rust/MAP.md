@@ -1,6 +1,6 @@
 # Rust Migration Map
 
-Updated: 2026-11-27
+Updated: 2026-11-28
 
 ## Goal
 
@@ -10,9 +10,9 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 - Repository: `main` at `0b27f148b2274eb4ebc580923ed1a51f73a15157`.
 - Analyzer: 566 units; 240 ready, 188 caution, 3 blocked, 135 keep, 1 parse error.
-- Rust crates: three proof crates at `rust/units/contracts-text`, `rust/units/core-message-preview` and `rust/units/api-message-search`, plus the Wave 0 transport edge at `rust/edge`; no production unit enabled and no traffic routed.
+- Rust crates: four proof crates at `rust/units/contracts-text`, `rust/units/core-message-preview`, `rust/units/api-message-search` and `rust/units/content-crypto`, plus the Wave 0 transport edge at `rust/edge`; no production unit enabled and no traffic routed.
 - First approved approach: Rust core plus compatibility islands.
-- Current phase: API message-search projection is correctness-proven through a typed binary page call; every caller-level measurement is still slower than TypeScript, so the crate stays disabled and the API keeps its current JavaScript build. The Wave 0 API edge is built and conformance-tested behind no traffic path.
+- Current phase: the `rkz1` text AEAD and local space-key wrap formats are byte-proven against TypeScript through a test-only CLI, but the key ring, Prisma, policy and every caller stay TypeScript and no benchmark exists. API message-search projection is correctness-proven through a typed binary page call; every caller-level measurement is still slower than TypeScript, so the crate stays disabled and the API keeps its current JavaScript build. The Wave 0 API edge is built and conformance-tested behind no traffic path.
 - Whole-app HTTP recording: pending a reproducible local API/database harness.
 - Front door: the Wave 0 Rust edge exists but has no production route; Caddy remains the public TLS/HTTP2 terminator.
 
@@ -54,7 +54,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 | Unit | State | Notes |
 | --- | --- | --- |
-| Content crypto and key wrapping | open | Golden vectors and tamper cases. |
+| Content crypto and key wrapping | primitive proof passed; production boundary TypeScript (2026-11-28) | `rust/units/content-crypto` proves `rkz1` text AES-256-GCM and local space-key wrap in both directions against TypeScript with fixed synthetic vectors, tamper and wrong-context cases, and matching public error text. No artifact stream, `$sealed` JSON, blind index, key ring, Prisma, caller, or benchmark; not enabled. |
 | Secret store and wrapped environment values | open | Preserve legacy and current formats. |
 | Screen capabilities and user-device credentials | open | Exact AAD, nonce, and token rules. |
 | Archives and account import/export | kept (2026-11-27) | NO-GO as one crate. Conditional GO only for a narrow N-API account-ZIP container after error-identity, bidirectional corpus, equality policy, and caller benchmark gates; all orchestration and path policy stay TypeScript. See `research/account-zip.md`. |
@@ -154,6 +154,15 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 - Typed binary path: `bench/typed-wire-differential.mjs` compares 83 valid corpus cases and rejects truncated input and unpaired surrogates. Complete-path speedup (encoding, wasm call and decoding included) is 0.06x at 0 rows, 0.19x at 1, 0.77x at 20, 0.72x at 100 and 0.80x at 200; the JSON oracle is about 12x slower per call. Evidence: `rust/units/api-message-search/report/typed-wire-differential.json`.
 - Focused TypeScript tests: 42/42 passed; API typecheck passed; repository checks 159/159 passed; `git diff --check` clean.
 - Activation: none. There is no API Wasm packaging change in this unit, so the crate has no production import and the TypeScript caller remains authoritative.
+
+## Content crypto primitive checkpoint
+
+- Crate: `rust/units/content-crypto`; isolated `[workspace]`; edition 2024; `rust-version = "1.100"`; built with Rust 1.100.0.
+- Surface: `rkz1` text AES-256-GCM and local space-key wrap under a 32-byte master key. The production boundary remains `packages/db/src/encryption/content-crypto.ts` and `content-keys.ts`; neither file, Prisma, nor any caller changed.
+- Native tests: 4 unit tests and 16 integration tests pass. They cover key-id parsing, ASCII/emoji/CJK/combining/NUL round trips, fresh IVs, byte-exact AAD, fixed Node AES-GCM vectors, wrong key id/space/location, tampered IV/ciphertext/tag, short bodies, wrong master key/space/version, authenticated non-32-byte wraps, and absence of key material in error text.
+- Cross-language: 9 Node cases pass through the test-only CLI. Node encrypts and Rust decrypts, Rust encrypts and Node decrypts, both wrap directions succeed, and tamper/wrong-context cases return the same public name and message. Rust output is canonical unpadded base64url with the `rkz1:<id>:` header.
+- Limits: the Rust decoder is strict about canonical base64url while Node is permissive; authenticated invalid UTF-8 is read lossily to match Node. Artifact streaming, `$sealed` JSON, blind-index tokens, key-ring caching, master-key lookup, and error bridging stay open. There is no caller-level benchmark or performance claim.
+- Activation: none. The crate has no production import, bridge, traffic, migration, or database change.
 
 ## API edge checkpoint
 

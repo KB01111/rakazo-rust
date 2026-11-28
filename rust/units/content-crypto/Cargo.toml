@@ -1,0 +1,38 @@
+[package]
+name = "content-crypto"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "Apache-2.0"
+description = "Proof-only Rust port of rkz1 content encryption and local space-key wrapping"
+
+[workspace]
+
+[lib]
+name = "content_crypto"
+path = "src/lib.rs"
+
+[[bin]]
+name = "content-crypto-cli"
+path = "src/main.rs"
+
+[dependencies]
+aes-gcm = "0.10.3"
+base64 = "0.22.1"
+hex = "0.4.3"
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+
+[profile.release]
+lto = true
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_lifetimes = "warn"
+trivial_numeric_casts = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

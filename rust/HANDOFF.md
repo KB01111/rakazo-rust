@@ -1,6 +1,6 @@
 # Rust Migration Handoff
 
-Updated: 2026-11-27
+Updated: 2026-11-28
 
 ## Current state
 
@@ -12,6 +12,7 @@ Updated: 2026-11-27
 - Second unit: `rust/units/core-message-preview` is correctness-proven but performance-held.
 - Preview batch: `normalizeBotMessages` is correctness-proven through a compact bridge DTO but performance-held at production batch sizes; no renderer integration exists.
 - Third unit: `rust/units/api-message-search` is correctness-proven through a typed binary page call. Every measured caller batch is still slower than TypeScript, so the crate stays disabled and API packaging is unchanged.
+- Content crypto primitive: `rust/units/content-crypto` proves the `rkz1` text AEAD and local space-key wrap formats against TypeScript in both directions. It is proof-only: no production import, bridge, caller, benchmark, or database change.
 - Wave 0 edge: `rust/edge` is a transport-only HTTP/1.1 proxy with 81 native tests on Windows and 82 on Unix, 6 Node parity cases, a mechanical no-buffering check, Docker and topology wiring. A live API/PostgreSQL proof passed signup cookies, RPC, SSE, ZIP export, device WebSocket, revocation, and normalized internal denial through the edge. It has no production traffic path; Caddy remains the public TLS/HTTP2 terminator.
 
 ## First-unit evidence
@@ -55,6 +56,17 @@ Updated: 2026-11-27
 - Focused TypeScript tests: 42/42 passed; core and API typechecks passed; repository checks 159/159 passed.
 - Activation: none. No API Wasm packaging change; the TypeScript caller remains authoritative.
 
+## Content crypto evidence
+
+- Crate: `rust/units/content-crypto`; isolated `[workspace]`; edition 2024; `rust-version = "1.100"`; built and checked with Rust 1.100.0.
+- Surface: `rkz1` text AES-256-GCM and local space-key wrap under a 32-byte master key. The `ContentKeyRing`, `PgSpaceKeyStore`, master-key lookup and `env` derivation, Prisma extension, RLS, policy, artifact streaming, `$sealed` JSON, blind-index tokens, and every production caller remain TypeScript.
+- Native tests: 4 unit tests and 16 integration tests pass. Fixed synthetic vectors were produced with Node AES-256-GCM using the documented AAD and IV, so they pin the exact body bytes and header without adding a production IV seam.
+- Cross-language: `CONTENT_CRYPTO_CLI=<absolute path> node --import=tsx --test scripts/crypto/content-crypto-cross.test.mjs` passes 9/9. It covers Node encrypt to Rust decrypt, Rust encrypt to Node decrypt, both wrap directions, fixed independent vectors, fresh IVs, canonical base64url, and matching public error names and messages for wrong key, space, version, location, tampering, and short bodies.
+- Error contract: text failures report `ContentDecryptionError` with `Encrypted content could not be decrypted` or `Encrypted content names another key`; unwrap failures report `Error` with `Space key could not be unwrapped with master key <id>`. Tests assert no key material appears in messages.
+- Limit: the Rust decoder requires canonical unpadded base64url while Node's `Buffer.from` is permissive, so malformed-body behavior can differ. Authenticated invalid UTF-8 is read with replacement characters to match Node.
+- Verification: fmt, clippy with `-D warnings`, locked tests and build, Biome, repository checks, and `git diff --check`. There is no caller-level benchmark, so there is no performance claim under ADR-015.
+- Activation: none. The proof CLI is test-only and is not imported or spawned by `rust/app`.
+
 ## API edge evidence
 
 - Crate: `rust/edge`; binary `rakazo-edge`; isolated `[workspace]`; edition 2024; `rust-version = "1.97"`; built and checked with Rust 1.100.0.
@@ -85,7 +97,7 @@ Updated: 2026-11-27
 
 ## Next unit
 
-The Wave 0 edge must prove itself in topology or preview before any production traffic moves: run signup cookies, RPC SSE, ZIP export, and the device socket through Caddy to the edge, then add the edge to `TRUSTED_PROXIES` with a one-config rollback. Do not port another JSON-shaped server projection or another tiny leaf for speed. The next code unit needs a caller that does substantially more per crossing, or it should stay in TypeScript. Before any production call, decide whether the API should ship a Wasm module at all; that packaging change is separate from this proof crate. Keep all proof crates disabled until a caller-inclusive integration proves neutral or faster. Perform a read-only scope review and get user approval before bridging. Do not combine `markdown-plain.ts` and `message-quote.ts`: quote derivation needs a proven Rust CommonMark/GFM dependency and renderer-parity corpus.
+The Wave 0 edge must prove itself in topology or preview before any production traffic moves: run signup cookies, RPC SSE, ZIP export, and the device socket through Caddy to the edge, then add the edge to `TRUSTED_PROXIES` with a one-config rollback. Do not port another JSON-shaped server projection or another tiny leaf for speed. The next code unit needs a caller that does substantially more per crossing, or it should stay in TypeScript. Before any production call, decide whether the API should ship a Wasm module at all; that packaging change is separate from this proof crate. Keep all proof crates disabled until a caller-inclusive integration proves neutral or faster. Perform a read-only scope review and get user approval before bridging. Do not combine `markdown-plain.ts` and `message-quote.ts`: quote derivation needs a proven Rust CommonMark/GFM dependency and renderer-parity corpus. Content crypto is proven only at the primitive boundary: the next step there is a caller-level benchmark and a bridge decision, not a replacement of the key ring or Prisma. Artifact streaming, `$sealed` JSON, and blind-index tokens need their own proofs.
 
 ## References
 
@@ -99,7 +111,8 @@ The Wave 0 edge must prove itself in topology or preview before any production t
 - Preview-batch plan: `docs/superpowers/plans/2026-11-26-preview-batch-rust-port.md`
 - API message-search plan: `docs/superpowers/plans/2026-11-27-api-message-search-rust-port.md`
 - API edge plan: `docs/superpowers/plans/2026-11-27-api-edge-rust-proxy.md`
+- Content crypto plan: `docs/superpowers/plans/2026-11-28-content-crypto-rust-port.md`
 - Research: `rust/research/`
-- Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`, `rust/edge/`
+- Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`, `rust/units/content-crypto/`, `rust/edge/`
 
 Load the `rust-anything` skill and read `whole-app.md` before continuing.
