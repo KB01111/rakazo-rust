@@ -169,3 +169,13 @@ Context: `bounded-event.ts` depends on arbitrary JavaScript serialization hooks,
 Decision: Keep these units in TypeScript. A proof-only crate is not progress when the production boundary cannot preserve the contract or the unit cannot meet ADR-015.
 
 Consequences: Revisit only with a serialized boundary whose semantics are explicitly accepted, or when the whole subsystem moves natively in a later wave.
+
+## ADR-018: Version searchable tokens before porting the blind index
+
+Status: accepted (2026-11-28)
+
+Context: Blind-index tokens are produced from Unicode property and case tables. Node 24.15 uses Unicode 17 while Rust 1.100 uses Unicode 18, and stored `INTEGER[]` tokens have no Unicode or token-format version. Newly assigned letters or Han characters can therefore change tokens silently and make existing rows stop matching.
+
+Decision: Keep `searchTerms`, `searchTokens`, and `querySearchTokens` in TypeScript. Before a Rust or replacement token generator ships, store a token/Unicode version and add a rewrite path, or pin the replacement to the exact canonical data version.
+
+Consequences: A token generator is not a portable leaf until its data version is part of the persisted contract. A proof may still be written for research, but it cannot replace the writer.

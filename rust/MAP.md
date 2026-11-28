@@ -18,7 +18,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 ## Decision index
 
-- ADR-001 through ADR-017: see `DECISIONS.md`.
+- ADR-001 through ADR-018: see `DECISIONS.md`.
 - Port rules: see `RULES.md`.
 - Domain names: see `GLOSSARY.md`.
 - Research: see `research/`.
@@ -55,6 +55,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 | Unit | State | Notes |
 | --- | --- | --- |
 | Content crypto and key wrapping | primitive and artifact proof passed; production boundary TypeScript (2026-11-28) | `rust/units/content-crypto` proves `rkz1` text AES-256-GCM, local space-key wrap, and the `RKZA\x01` artifact stream in both directions against TypeScript with fixed synthetic vectors, tamper and wrong-context cases, and matching public error text. No `$sealed` JSON, blind index, key ring, artifact store, Prisma, caller, or benchmark; not enabled. |
+| Blind-index search tokens | kept (2026-11-28) | NO-GO until token/Unicode versioning exists. Node 24.15 uses Unicode 17, Rust 1.100 uses Unicode 18, and stored tokens carry no version marker. See `research/blind-index.md`. |
 | Secret store and wrapped environment values | open | Preserve legacy and current formats. |
 | Screen capabilities and user-device credentials | open | Exact AAD, nonce, and token rules. |
 | Archives and account import/export | kept (2026-11-27) | NO-GO as one crate. Conditional GO only for a narrow N-API account-ZIP container after error-identity, bidirectional corpus, equality policy, and caller benchmark gates; all orchestration and path policy stay TypeScript. See `research/account-zip.md`. |
