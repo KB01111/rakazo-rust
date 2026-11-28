@@ -259,3 +259,25 @@ test("approved integration claims match Node byte for byte", {
   const rejected = await request(rust.url, "POST", "/api/v1/integration-claims");
   assert.equal(rejected.status, 404);
 });
+
+test("a database outage matches Node's 503", {
+  skip,
+  timeout: 30_000,
+}, async (t) => {
+  // Port 1 is outside the ephemeral range, so the OS cannot hand it to another server.
+  const rust = await startRustClaims("postgres://synthetic:synthetic@127.0.0.1:1/synthetic");
+  t.after(async () => {
+    await rust.close();
+  });
+
+  const got = await request(rust.url, "GET", "/api/v1/integration-claims");
+  assert.equal(got.status, 503);
+  assert.equal(got.headers["content-type"], "text/plain; charset=UTF-8");
+  assert.equal(got.headers["retry-after"], "5");
+  assert.equal(got.body.toString("utf8"), "Service Unavailable");
+
+  const head = await request(rust.url, "HEAD", "/api/v1/integration-claims");
+  assert.equal(head.status, 503);
+  assert.equal(head.headers["retry-after"], "5");
+  assert.equal(head.body.length, 0);
+});

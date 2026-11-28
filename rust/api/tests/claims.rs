@@ -77,6 +77,7 @@ struct Reply {
     status: u16,
     content_type: Option<String>,
     cache_control: Option<String>,
+    retry_after: Option<String>,
     body: Vec<u8>,
 }
 
@@ -92,11 +93,13 @@ async fn send(client: &reqwest::Client, method: reqwest::Method, url: &str) -> R
     };
     let content_type = header(reqwest::header::CONTENT_TYPE);
     let cache_control = header(reqwest::header::CACHE_CONTROL);
+    let retry_after = header(reqwest::header::RETRY_AFTER);
     let body = response.bytes().await.unwrap().to_vec();
     Reply {
         status,
         content_type,
         cache_control,
+        retry_after,
         body,
     }
 }
@@ -164,13 +167,38 @@ async fn head_keeps_the_status_and_headers_without_a_body() {
 }
 
 #[tokio::test]
-async fn a_database_failure_is_a_sanitized_500() {
+async fn a_recognized_database_outage_is_a_sanitized_503_with_retry_after() {
+    let secret = "synthetic-connection-detail";
+    let claims = ClaimsState::new(Claims::new(move || async move {
+        Err(sqlx::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            secret,
+        )))
+    }));
+    let reply = get(claims, "/api/v1/integration-claims").await;
+    assert_eq!(reply.status, 503);
+    assert_eq!(
+        reply.content_type.as_deref(),
+        Some("text/plain; charset=UTF-8")
+    );
+    assert_eq!(reply.retry_after.as_deref(), Some("5"));
+    assert_eq!(reply.body, b"Service Unavailable");
+    assert!(!String::from_utf8_lossy(&reply.body).contains(secret));
+}
+
+#[tokio::test]
+async fn other_query_failures_are_a_sanitized_500() {
     let secret = "synthetic-connection-detail";
     let claims = ClaimsState::new(Claims::new(move || async move {
         Err(sqlx::Error::Protocol(secret.to_string()))
     }));
     let reply = get(claims, "/api/v1/integration-claims").await;
     assert_eq!(reply.status, 500);
+    assert_eq!(
+        reply.content_type.as_deref(),
+        Some("text/plain; charset=UTF-8")
+    );
+    assert_eq!(reply.retry_after, None);
     assert_eq!(reply.body, b"Internal Server Error");
     let body = String::from_utf8_lossy(&reply.body);
     assert!(!body.contains(secret), "{body}");
