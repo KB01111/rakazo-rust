@@ -117,7 +117,9 @@ function createEventQueue() {
         const waiter = {};
         const timer = setTimeout(() => {
           waiters = waiters.filter((candidate) => candidate !== waiter);
-          reject(new Error("timed out waiting for an SSE frame"));
+          const timeout = new Error("timed out waiting for an SSE frame");
+          timeout.name = "SseTimeoutError";
+          reject(timeout);
         }, timeoutMs);
         waiter.resolve = () => {
           clearTimeout(timer);
@@ -383,8 +385,9 @@ async function main() {
   while (Date.now() < quiet) {
     try {
       initialTypes.add((await queue.next(Math.max(1, quiet - Date.now()))).type);
-    } catch {
-      break;
+    } catch (error) {
+      if (error instanceof Error && error.name === "SseTimeoutError") break;
+      throw error;
     }
   }
   queue.drain();
@@ -400,8 +403,9 @@ async function main() {
           frame = next;
           break;
         }
-      } catch {
-        break;
+      } catch (error) {
+        if (error instanceof Error && error.name === "SseTimeoutError") break;
+        throw error;
       }
     }
     assert(frame, `no live preferences frame after preferences/update (${value})`);
