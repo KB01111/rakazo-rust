@@ -24,12 +24,11 @@ function internalPublications(source) {
     if (!line.trim()) continue;
     for (const token of line.split(/[\s,]+/)) {
       const value = token.replace(/^[("'`{[\]:=^]+/, "").replace(/[)"'`}\];]+$/, "");
-      if (
-        value === "/internal" ||
-        value.startsWith("/internal/") ||
-        value === "/internal*" ||
-        value.startsWith("/internal*")
-      ) {
+      // A path boundary after `/internal`, so `/internals` is not a hit. This catches
+      // `/internal`, `/internal/*`, `/internal*`, `/internal$`, and regex forms such as
+      // `^/internal.*` or `^/internal(?:/|$)`.
+      const rest = value.startsWith("/internal") ? value.slice("/internal".length) : undefined;
+      if (rest !== undefined && !/^[A-Za-z0-9_-]/.test(rest)) {
         hits.push(`${index + 1}: ${raw.trim()}`);
       }
     }
@@ -64,6 +63,10 @@ test("the check rejects every /internal matcher spelling", () => {
     "reverse_proxy /internal/* api:3000",
     "route /internal/*",
     "/internal*",
+    "path_regexp internal ^/internal.*",
+    "path_regexp internal ^/internal$",
+    "path_regexp internal ^/internal(?:/|$)",
+    'path_regexp internal "^/internal$"',
   ]) {
     assert.equal(internalPublications(source).length, 1, source);
   }

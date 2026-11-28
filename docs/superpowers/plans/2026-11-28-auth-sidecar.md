@@ -4,8 +4,9 @@
 
 Task 1 is implemented on `rust-migration`: the dedicated token, shared private-peer guard, guarded
 `/internal/auth/session` handler (the path is registered for every method, so a non-POST enters the
-guard and gets the same empty 404), environment mount, `ALL /internal/auth/session` raw-route review
-entry, and the `/internal` publication check. No Rust code, edge route, topology wiring, production
+guard and gets the same empty 404; the app-wide CORS middleware still answers `OPTIONS` with 204
+before the route), environment mount, `ALL /internal/auth/session` raw-route review entry, and the
+`/internal` publication check. No Rust code, edge route, topology wiring, production
 Compose/Caddy/deploy/health change, or vendor-specific auth code was added. Evidence is in
 `.superpowers/sdd/auth-sidecar/task-1-report.md`.
 
@@ -47,15 +48,15 @@ No forwarded headers, `host` override, `sec-fetch-*`, body, or proxy headers.
 
 Responses:
 
-| Status | Body | Meaning |
-| --- | --- | --- |
-| 200 | `{"actor":{...},"sessionId":"..."}` | authenticated |
-| 200 | `{"actor":null}` | no session/membership |
-| 403 | `{"refusal":"origin"}` | cross-site cookie refusal |
-| 426 | `{"refusal":"client_update"}` | client build refused |
-| 503 | `{"refusal":"outage"}` + `Retry-After: 5` | database/internal outage |
-| 500 | `{"refusal":"error"}` | other failure |
-| 404 | none | guard refused |
+| Status | Body                                      | Meaning                   |
+| ------ | ----------------------------------------- | ------------------------- |
+| 200    | `{"actor":{...},"sessionId":"..."}`       | authenticated             |
+| 200    | `{"actor":null}`                          | no session/membership     |
+| 403    | `{"refusal":"origin"}`                    | cross-site cookie refusal |
+| 426    | `{"refusal":"client_update"}`             | client build refused      |
+| 503    | `{"refusal":"outage"}` + `Retry-After: 5` | database/internal outage  |
+| 500    | `{"refusal":"error"}`                     | other failure             |
+| 404    | none                                      | guard refused             |
 
 Every response gets `cache-control: no-store`, global CORS headers, `x-rakazo-build` when available, and any renewed `set-cookie` values.
 
