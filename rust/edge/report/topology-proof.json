@@ -135,6 +135,7 @@
             "POST /rpc/capabilities/source%50resets"
           ],
           "sidecarOutage": "unit tests cover 503 + Retry-After; this proof never stops Node",
+          "fallbackProof": "direct Node and edge both expose x-rakazo-build,x-voice-id; Rust emits only x-rakazo-build",
           "routedToRustBy": "the presets body plus access-control-expose-headers x-rakazo-build (Node also exposes x-voice-id)"
         },
         "rpc": {

@@ -222,6 +222,19 @@ export async function proveSourcePresets({
       throughEdgeBody === directBody,
       `edge ${method} ${path} body ${throughEdgeBody} differs from Node ${directBody}`,
     );
+    // Node's global CORS middleware also exposes x-voice-id; the Rust presets route never does.
+    // Requiring Node's value makes a misrouted trailing-slash or query fallback fail even though
+    // Rust would answer both with the same body and allow-origin.
+    const directExpose = direct.headers.get("access-control-expose-headers");
+    assert(
+      directExpose === "x-rakazo-build,x-voice-id",
+      `direct Node ${method} ${path} expose header is ${directExpose}`,
+    );
+    const throughEdgeExpose = throughEdge.headers.get("access-control-expose-headers");
+    assert(
+      throughEdgeExpose === directExpose,
+      `edge ${method} ${path} expose header ${throughEdgeExpose} differs from Node ${directExpose}; it did not reach Node`,
+    );
     assert(
       throughEdge.headers.get("access-control-allow-origin") === origin,
       `edge ${method} ${path} did not reach Node`,

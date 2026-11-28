@@ -41,6 +41,14 @@ describe("local and topology compose proxy passthrough", () => {
       expectProxyPassthrough(compose.services[name]?.environment);
     }
   });
+
+  it("gives the topology auth sidecar token only to api and api-health", () => {
+    const compose = loadCompose("infra/compose/docker-compose.topology.yml");
+    const token = "topology-only-auth-sidecar-token-at-least-32-characters";
+    expect(compose.services.api?.environment?.RAKAZO_AUTH_SIDECAR_TOKEN).toBe(token);
+    expect(compose.services["api-health"]?.environment?.RAKAZO_AUTH_SIDECAR_TOKEN).toBe(token);
+    expect(compose.services.worker?.environment).not.toHaveProperty("RAKAZO_AUTH_SIDECAR_TOKEN");
+  });
 });
 
 describe("source-checkout compose postgres hardening", () => {
