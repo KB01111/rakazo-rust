@@ -3,10 +3,13 @@
 // one-off API container. Neither Rust service publishes a port, so the proof reaches them over the
 // Compose network.
 //
-// Usage: pnpm test:edge-topology [--keep] [--skip-build]
+// Usage: pnpm test:edge-topology [--keep] [--skip-build] [--report <path>]
 //   --skip-build  reuse the topology images already on this machine
 //   --keep        leave the stack and its volumes running; prints the cleanup command
+//   --report      write the proof's JSON stdout to this path (parent directories are created)
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import type { Compose } from "./topology-compose.js";
 import {
   composeRunner,
@@ -21,8 +24,23 @@ import { seedIntegrationClaims } from "./topology-seed.js";
 
 const keep = process.argv.includes("--keep");
 const skipBuild = process.argv.includes("--skip-build");
+const reportPath = reportPathFromArgs(process.argv.slice(2));
 const project = `rakazo-edge-topology-${process.pid}-${Date.now().toString(36)}`;
 const proofScript = "/app/scripts/edge/topology-proof.mjs";
+
+/** `--report <path>` or `--report=<path>`; absent leaves stdout only. */
+function reportPathFromArgs(args: string[]) {
+  for (const [index, argument] of args.entries()) {
+    if (argument.startsWith("--report=")) return argument.slice("--report=".length);
+    if (argument === "--report") return args[index + 1];
+  }
+  return undefined;
+}
+
+if (reportPath !== undefined && (!reportPath || reportPath.startsWith("--"))) {
+  console.error("--report requires a file path");
+  process.exit(1);
+}
 
 async function main() {
   docker(["info", "--format", "{{.ServerVersion}}"]);
@@ -65,6 +83,12 @@ async function main() {
       true,
       300_000,
     );
+    if (reportPath) {
+      const target = path.resolve(reportPath);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, `${report.trimEnd()}\n`);
+      console.error(`proof report written to ${target}`);
+    }
     process.stdout.write(report);
   } catch (error) {
     console.error("\nEdge topology logs:\n");

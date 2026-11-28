@@ -129,7 +129,9 @@ fn is_encode_uri_safe(character: char) -> bool {
         )
 }
 
-/// Node's `.replace(/%25(\d\d)/g, "%$1")`, case-insensitive.
+/// Node's `.replace(/%25(\d\d)/g, "%$1")`: only a `%25` followed by two ASCII decimal digits is
+/// unwrapped. A hex letter after `%25` stays double-encoded, which is why `%2F` in a normalized
+/// URL keeps its literal escape instead of becoming a slash.
 fn unescape_digits_after_percent_25(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut unescaped = Vec::with_capacity(bytes.len());
@@ -138,8 +140,8 @@ fn unescape_digits_after_percent_25(value: &str) -> String {
         if bytes[index] == b'%'
             && bytes.get(index + 1) == Some(&b'2')
             && bytes.get(index + 2) == Some(&b'5')
-            && bytes.get(index + 3).is_some_and(u8::is_ascii_hexdigit)
-            && bytes.get(index + 4).is_some_and(u8::is_ascii_hexdigit)
+            && bytes.get(index + 3).is_some_and(u8::is_ascii_digit)
+            && bytes.get(index + 4).is_some_and(u8::is_ascii_digit)
         {
             unescaped.push(b'%');
             unescaped.push(bytes[index + 3]);
@@ -183,7 +185,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::rls_bypass_key;
+    use super::{rls_bypass_key, unescape_digits_after_percent_25};
 
     // Vectors produced with Node 24.15's `rlsBypassKey` from the repository.
     const PASSWORD: &str = "availability-runtime-password";
@@ -237,6 +239,54 @@ mod tests {
         ] {
             assert_eq!(rls_bypass_key(url), expected, "{url}");
         }
+    }
+
+    #[test]
+    fn normalized_urls_keep_hex_escapes_double_encoded() {
+        // A space or a malformed escape sends Node through `encodeURI`, which turns `%` into
+        // `%25`; only decimal digits after `%25` are unwrapped, so `%2F`, `%2A`, and `%c3%a9`
+        // stay literal text in the password. Keys generated with Node 24.15's `rlsBypassKey`.
+        for (url, expected) in [
+            (
+                "postgres://u:p%2Fq@h/db ",
+                "8fb5f22a53081af2cf6225aa09c9444330cec02c1e872ed78970a5a6e189729a",
+            ),
+            (
+                "postgres://u:p%2Fq@h/db%zz",
+                "8fb5f22a53081af2cf6225aa09c9444330cec02c1e872ed78970a5a6e189729a",
+            ),
+            (
+                "postgres://u:p%2Aq@h/db ",
+                "e86cc373007b8b3fda3504bd3127d5d75534c70df4fd902b7c003df80fd49be2",
+            ),
+            (
+                "postgres://u:p%2Aq@h/db%zz",
+                "e86cc373007b8b3fda3504bd3127d5d75534c70df4fd902b7c003df80fd49be2",
+            ),
+            (
+                "postgres://u:p%c3%a9q@h/db ",
+                "4b7ff0b965abf76e840c8763c974859bb3a90cf15b0f8f161c496a80dff321d7",
+            ),
+            (
+                "postgres://u:p%c3%a9q@h/db%zz",
+                "4b7ff0b965abf76e840c8763c974859bb3a90cf15b0f8f161c496a80dff321d7",
+            ),
+            (
+                "postgres://u:p%25ab@h/db ",
+                "7c65ec2c688cb87ebdb4530978ef58379b47dabfa7e66e1c784d76c5e24ebe93",
+            ),
+        ] {
+            assert_eq!(rls_bypass_key(url), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn percent_25_unwraps_only_decimal_digits() {
+        assert_eq!(unescape_digits_after_percent_25("%2512"), "%12");
+        assert_eq!(unescape_digits_after_percent_25("%2599"), "%99");
+        assert_eq!(unescape_digits_after_percent_25("%25ab"), "%25ab");
+        assert_eq!(unescape_digits_after_percent_25("%25A1"), "%25A1");
+        assert_eq!(unescape_digits_after_percent_25("%252F"), "%252F");
     }
 
     #[test]

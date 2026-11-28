@@ -269,7 +269,8 @@ export async function proveSourcePresets({
     cacheControl: "no-store",
     cors: true,
     buildHeader: true,
-    renewalCookies: cookieNames(edgePresetsCookies),
+    renewalCookiesMatch:
+      cookieNames(edgePresetsCookies).join(",") === cookieNames(directPresetsCookies).join(","),
     anonymous: 401,
     untrustedOrigin: 403,
     fallbacksStayedOnNode: fallbacks.map(([method, path]) => `${method} ${path}`),

@@ -8,7 +8,6 @@ import { createCookieJar } from "./edge-proof-helpers.mjs";
 import { cookieNames, setCookiesOf } from "./topology-presets.mjs";
 
 const ITEMS_PATH = "/rpc/availability/items";
-const SECOND_SPACE = "Topology Second Space";
 
 /** Node's `rlsBypassKey`: lowercase hex HMAC-SHA256 of the runtime password. */
 export function rlsBypassKey(connectionString) {
@@ -391,21 +390,19 @@ export async function proveAvailabilityItems({
     edge: 200,
     directNode: 200,
     bodyByteEqual: true,
-    items: [install, skill].map((item) => ({
-      kind: item.kind,
-      name: item.name,
-      availability: item.availability,
-    })),
+    itemKinds: parsed.json.map((item) => item.kind),
+    installAvailableInTwoSpaces: install.availability.spaceIds.length === 2,
+    skillAllSpaces: skill.availability.allSpaces,
     contentType: "application/json",
     cacheControl: "no-store",
     cors: true,
     buildHeader: true,
-    renewalCookies: cookieNames(edgeCookies),
+    renewalCookiesMatch:
+      cookieNames(edgeCookies).join(",") === cookieNames(directCookies).join(","),
     secondUserIsolated: true,
     anonymous: 401,
     untrustedOrigin: 403,
     fallbacksStayedOnNode: fallbacks.map(([method, path]) => `${method} ${path}`),
-    secondSpace: SECOND_SPACE,
     routedToRust: expectRust,
     ownership: expectRust ? "rust" : "node",
     routedBy: expectRust

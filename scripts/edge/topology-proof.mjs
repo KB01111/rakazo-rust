@@ -203,8 +203,8 @@ async function main() {
   report.steps.health = {
     edgeHealth: 200,
     edgeReady: 200,
-    edgeHealthBody,
-    edgeReadyBody,
+    edgeHealthBodyOk: edgeHealthBody === '{"ok":true}',
+    edgeReadyBodyByteEqual: edgeReadyBody === directReadyBody,
     headHealth: 200,
     headReady: 200,
     headHealthRust: true,
@@ -320,7 +320,7 @@ async function main() {
   report.steps.claims = {
     edge: 200,
     directNode: 200,
-    body: edgeClaimsBody,
+    bodyByteEqual: edgeClaimsBody === directClaimsBody,
     oneClaim: true,
     newestWebsite: "https://new.rakazo.test",
     nullWebsiteSkipped: true,
@@ -359,8 +359,7 @@ async function main() {
   report.steps.signup = {
     status: 200,
     setCookieCount: signup.setCookies.length,
-    cookieNames: cookieNames(signup.setCookies),
-    httpOnly: true,
+    sessionCookieHttpOnly: true,
   };
 
   // 1b. The exact authenticated presets target is Rust; Node still decides the session and keeps
@@ -379,11 +378,14 @@ async function main() {
   // 2. One RPC through the edge with the cookie from step 1.
   mark("rpc");
   const me = await rpc("me");
-  assert(me.email === email, `me returned ${me.email}, expected ${email}`);
-  assert(typeof me.userId === "string" && me.userId.length > 0, "me returned no userId");
-  assert(typeof me.spaceId === "string" && me.spaceId.length > 0, "me returned no spaceId");
+  const emailMatches = me.email === email;
+  const userIdPresent = typeof me.userId === "string" && me.userId.length > 0;
+  const spaceIdPresent = typeof me.spaceId === "string" && me.spaceId.length > 0;
+  assert(emailMatches, `me returned ${me.email}, expected ${email}`);
+  assert(userIdPresent, "me returned no userId");
+  assert(spaceIdPresent, "me returned no spaceId");
   const space = { "x-rakazo-space-id": me.spaceId };
-  report.steps.rpc = { procedure: "me", email: me.email, userId: me.userId, spaceId: me.spaceId };
+  report.steps.rpc = { procedure: "me", emailMatches, userIdPresent, spaceIdPresent };
 
   // 2b. The exact authenticated availability target is Rust; a second space and two owned items
   // make availability and isolation observable. Every other form stays on Node.

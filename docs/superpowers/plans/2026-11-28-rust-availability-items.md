@@ -97,17 +97,25 @@ Add `apps/api/scripts/availability-parity.test.mjs`, in the same package as the 
   4. Sign up a second user and assert that user's `availability.items` does not contain the first user's items.
   5. No session through the edge -> 401; untrusted Origin -> 403.
   6. GET, OPTIONS, PUT, trailing slash, query, encoded path, and mixed-case RPC stay on Node; require Node's `x-voice-id` expose header on fallbacks.
+  7. Write the proof's JSON to `rust/edge/report/topology-proof.json` with `--report`. The artifact records statuses, booleans, labels, and timing only: no emails, user IDs, space IDs, item IDs, cookie values or names, tokens, or response bodies.
 - Preserve every existing health, claims, presets, signup, RPC, SSE, export, device, and `/internal` denial step.
 
 ## Implementation notes (2026-11-28)
 
 - Added `hmac`, `sha2`, and `hex` to `rust/api`; all three were already in its lockfile as transitive packages.
-- `rust/api/src/rls.rs` derives the key with Node's exact `credentials` behavior: `encodeURI` normalization only when the string contains a space or a malformed escape, `%25XY` unwrapping, a `password` query parameter winning over userinfo, and `decodeURIComponent` semantics (malformed escapes and invalid UTF-8 yield no key). Node-generated vectors are pinned in its tests.
+- `rust/api/src/rls.rs` derives the key with Node's exact `credentials` behavior: `encodeURI` normalization only when the string contains a space or a malformed escape, `%25` unwrapped only before two decimal digits, a `password` query parameter winning over userinfo, and `decodeURIComponent` semantics (malformed escapes and invalid UTF-8 yield no key). Node-generated vectors are pinned in its tests, including a space or malformed escape before `%2F`, `%2A`, `%c3%a9`, and `%25ab`; only decimal digits after `%25` are unwrapped, so hex letters stay double-encoded as Node leaves them.
 - The shared oRPC behavior (exact refusal envelopes, CORS, no-store, build, renewal, body ceiling) moved to `rust/api/src/rpc.rs`; the presets route keeps its behavior and its tests still pass.
 - `SessionOutcome::Actor` now carries the actor's `userId` in addition to the session id; the sidecar parser already required a non-empty `userId`.
 - The database-outage classifier moved to `rust/api/src/db.rs` so claims and availability share one list of recognised SQLSTATEs.
 - After a transaction-local `set_config`, PostgreSQL resets a custom GUC that only existed in that transaction to an empty string, not NULL. The real-PostgreSQL test therefore asserts every `app.*` value is empty after commit on the same backend, which still proves no `'on'` bypass and no key survives.
 - The Rust item read issues the same three parent queries and three `IN (...)` availability queries Prisma emits, with no `ORDER BY` on the availability rows. Byte parity against Node passed on PostgreSQL 18, including multiple availability rows inserted out of space order, a duplicate home entry, empty names, mixed case, and another user's rows.
+- The topology report is public-safe: the RPC step records only `emailMatches`, `userIdPresent`, and `spaceIdPresent`, and the availability step records only `itemKinds`, `installAvailableInTwoSpaces`, `skillAllSpaces`, and `renewalCookiesMatch`. Raw health and claims bodies and cookie names were replaced by booleans.
+
+## Round 2 (2026-11-28)
+
+- Spec fix: `%25` is unwrapped only before two ASCII decimal digits, matching Node's `/%25(\d\d)/g`. Node vectors cover a space or malformed escape before `%2F`, `%2A`, `%c3%a9`, and `%25ab`; `%25ab` stays double-encoded.
+- Evidence fix: identifiers and raw bodies were removed from the topology report, and `--report <path>` writes the proof JSON to a reproducible artifact.
+- Verification: the API image was rebuilt with the key fix; the full gate and the `--skip-build --report` gate both passed with `"ok": true`.
 
 ## Verification
 
@@ -119,7 +127,8 @@ cargo fmt --check --manifest-path rust/api/Cargo.toml
 cargo clippy --manifest-path rust/api/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path rust/api/Cargo.toml --locked
 node --import=tsx --test apps/api/scripts/availability-parity.test.mjs
-pnpm test:edge-topology --skip-build
+pnpm test:edge-topology
+pnpm test:edge-topology --skip-build --report rust/edge/report/topology-proof.json
 rtk pnpm --filter @rakazo/testkit check
 rtk pnpm checks
 git diff --check
