@@ -23,6 +23,30 @@ const skipBuild = process.argv.includes("--skip-build");
 const project = `rakazo-edge-topology-${process.pid}-${Date.now().toString(36)}`;
 const proofScript = "/app/scripts/edge/topology-proof.mjs";
 
+// Synthetic rows for the public integration-claims proof. One transaction, one statement, and
+// idempotent ids keep a rerun against a kept stack from duplicating or half-seeding the cases.
+const INTEGRATION_CLAIMS_SEED = `
+INSERT INTO plugin_submissions
+  (id, email, name, website, description, status, claim, "reviewedAt", "updatedAt")
+VALUES
+  ('topology-claim-pending', 'pending@rakazo.test', 'Topology Pending',
+   'https://pending.rakazo.test', 'Synthetic pending claim.', 'pending', 'topology-pending',
+   TIMESTAMP '2026-01-05 00:00:00', TIMESTAMP '2026-01-05 00:00:00'),
+  ('topology-claim-old', 'old@rakazo.test', 'Topology Old',
+   'https://old.rakazo.test', 'Synthetic older approved claim.', 'approved', 'topology-claims',
+   TIMESTAMP '2026-01-01 00:00:00', TIMESTAMP '2026-01-01 00:00:00'),
+  ('topology-claim-new', 'new@rakazo.test', 'Topology New',
+   'https://new.rakazo.test', 'Synthetic newer approved claim.', 'approved', 'topology-claims',
+   TIMESTAMP '2026-01-02 00:00:00', TIMESTAMP '2026-01-02 00:00:00'),
+  ('topology-claim-no-website', 'no-website@rakazo.test', 'Topology No Website',
+   NULL, 'Synthetic approved claim without a website.', 'approved', 'topology-no-website',
+   TIMESTAMP '2026-01-03 00:00:00', TIMESTAMP '2026-01-03 00:00:00'),
+  ('topology-claim-no-claim', 'no-claim@rakazo.test', 'Topology No Claim',
+   'https://no-claim.rakazo.test', 'Synthetic approved submission without a claim.', 'approved', NULL,
+   TIMESTAMP '2026-01-04 00:00:00', TIMESTAMP '2026-01-04 00:00:00')
+ON CONFLICT (id) DO NOTHING;
+`;
+
 async function main() {
   docker(["info", "--format", "{{.ServerVersion}}"]);
   const port = Number(process.env.TOPOLOGY_API_PORT ?? (await freePort()));
@@ -56,6 +80,7 @@ async function main() {
     ]);
     await waitForApiHealth(baseUrl, 120_000);
     await waitForEdgeHealth(compose, 60_000);
+    seedIntegrationClaims(compose);
     // The API service one-off carries the API environment and working directory, joins the
     // Compose network, and publishes no ports.
     const report = compose(
@@ -90,6 +115,28 @@ async function main() {
       if (cleanupFailed) process.exitCode = 1;
     }
   }
+}
+
+function seedIntegrationClaims(compose: Compose) {
+  compose(
+    [
+      "exec",
+      "-T",
+      "postgres",
+      "psql",
+      "-U",
+      "rakazo",
+      "-d",
+      "rakazo",
+      "--single-transaction",
+      "--set",
+      "ON_ERROR_STOP=1",
+      "--command",
+      INTEGRATION_CLAIMS_SEED,
+    ],
+    true,
+    60_000,
+  );
 }
 
 async function waitForEdgeHealth(compose: Compose, timeoutMs: number) {

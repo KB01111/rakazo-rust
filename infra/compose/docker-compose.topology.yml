@@ -194,8 +194,9 @@ services:
       timeout: 5s
       retries: 45
 
-  # The Rust health service owns only exact GET/HEAD /health and /ready. It has no published port;
-  # the edge reaches it on the Compose network. Its readiness asks Node for `degraded`.
+  # The Rust service owns only exact GET/HEAD /health, /ready, and /api/v1/integration-claims. It
+  # has no published port; the edge reaches it on the Compose network. Its readiness asks Node for
+  # `degraded`.
   api-health:
     image: ${TOPOLOGY_API_HEALTH_IMAGE:-rakazo/api-health:topology}
     environment:

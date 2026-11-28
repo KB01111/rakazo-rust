@@ -16,10 +16,11 @@ use std::io::{self, ErrorKind, Write as _};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use rakazo_api_health::claims::ClaimsState;
 use rakazo_api_health::config::Config;
 use rakazo_api_health::db::Database;
 use rakazo_api_health::degraded::Degraded;
-use rakazo_api_health::health::{self, HealthState};
+use rakazo_api_health::health::HealthState;
 use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
@@ -77,11 +78,12 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
     // cannot hit the default disposition.
     let termination = termination_requested()?;
     let state = HealthState::new(Some(database.probe()), Arc::new(degraded));
+    let claims = ClaimsState::new(database.claims());
 
     let listener = TcpListener::bind(config.listen).await?;
     let address = listener.local_addr()?;
     emit_line(&json!({ "event": "listening", "address": address.to_string() }).to_string());
-    axum::serve(listener, health::router(state))
+    axum::serve(listener, rakazo_api_health::router(state, claims))
         .with_graceful_shutdown(termination)
         .await?;
     Ok(())

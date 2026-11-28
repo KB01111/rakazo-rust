@@ -2,7 +2,7 @@
 //!
 //! Nothing in this module parses, buffers or reserializes a body. The incoming `Incoming` body is
 //! handed to the upstream client, and the upstream `Incoming` body is returned to the client.
-//! The route table may select a named upstream only for an exact raw health target; every other
+//! The route table may select a named upstream only for an exact raw owned target; every other
 //! request keeps the default Node upstream.
 
 use std::error::Error;

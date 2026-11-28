@@ -1,8 +1,9 @@
 //! Environment and route-table configuration for the edge.
 //!
 //! The edge proxies to the Node API by default. The topology phase adds named upstreams and `on`
-//! routes only for the exact raw `GET`/`HEAD` `/health` and `/ready` targets. `shadow` and
-//! `canary` still parse but refuse to start, so a later switch remains a configuration change.
+//! routes only for exact raw `GET`/`HEAD` targets: `/health`, `/ready`, and
+//! `/api/v1/integration-claims`. `shadow` and `canary` still parse but refuse to start, so a later
+//! switch remains a configuration change.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -16,6 +17,12 @@ use serde::Deserialize;
 
 use crate::upstream::Upstream;
 
+/// The public integration-claims route the Rust service owns exactly.
+pub const INTEGRATION_CLAIMS_PATH: &str = "/api/v1/integration-claims";
+
+/// The only paths an `on` route may select.
+const ON_PATHS: [&str; 3] = ["/health", "/ready", INTEGRATION_CLAIMS_PATH];
+
 pub const LISTEN_ENV: &str = "RAKAZO_EDGE_LISTEN";
 pub const UPSTREAM_ENV: &str = "RAKAZO_EDGE_UPSTREAM";
 pub const ROUTES_ENV: &str = "RAKAZO_EDGE_ROUTES";
@@ -25,7 +32,7 @@ pub const DEFAULT_LISTEN: &str = "0.0.0.0:3100";
 pub const DEFAULT_CLIENT_IP_HEADER: &str = "x-forwarded-for";
 
 /// The modes this phase understands. `off` keeps the request on the default Node upstream,
-/// `on` selects a named upstream for an exact health target, and `shadow`/`canary` fail startup
+/// `on` selects a named upstream for an exact owned target, and `shadow`/`canary` fail startup
 /// until their behavior exists.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RouteMode {
@@ -47,7 +54,7 @@ impl RouteMode {
     }
 }
 
-/// One validated route entry. Only an `on` entry for an exact health path selects an alternate
+/// One validated route entry. Only an `on` entry for an exact owned path selects an alternate
 /// upstream; every other entry is retained to prove the table and to reject bad configuration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RouteEntry {
@@ -307,8 +314,10 @@ fn validate_on_route(
         Some("on does not accept a wildcard")
     } else {
         match method {
-            Some("GET" | "HEAD") if path == "/health" || path == "/ready" => None,
-            Some("GET" | "HEAD") => Some("on is limited to the exact paths /health and /ready"),
+            Some("GET" | "HEAD") if ON_PATHS.contains(&path) => None,
+            Some("GET" | "HEAD") => Some(
+                "on is limited to the exact paths /health, /ready and /api/v1/integration-claims",
+            ),
             Some(_) => Some("on accepts only GET and HEAD"),
             None => Some("on requires an explicit GET or HEAD method"),
         }
@@ -758,6 +767,65 @@ health = "http://api-health:3110"
     }
 
     #[test]
+    fn integration_claims_matches_only_the_exact_raw_target() {
+        let routes = parse_with_health(
+            r#"
+"GET /api/v1/integration-claims" = { mode = "on", upstream = "health" }
+"#,
+        )
+        .unwrap();
+        for method in ["GET", "HEAD"] {
+            assert_eq!(
+                routes
+                    .upstream(method, "/api/v1/integration-claims")
+                    .unwrap()
+                    .authority(),
+                "api-health:3110",
+                "{method}"
+            );
+        }
+        for (method, path) in [
+            ("GET", "/api/v1/integration-claims?x=1"),
+            ("GET", "/api/v1/integration-claims?"),
+            ("GET", "/api/v1/integration-claims/"),
+            ("GET", "/API/v1/integration-claims"),
+            ("GET", "/api/v1/INTEGRATION-CLAIMS"),
+            ("GET", "/api/v1/integration%2Dclaims"),
+            ("GET", "/api/v1/integration%2dclaims"),
+            ("GET", "/api/v1/integration-claim"),
+            ("GET", "/api/v1/integration-claims/confirm"),
+            ("GET", "//api/v1/integration-claims"),
+            ("GET", "/api/v1/../v1/integration-claims"),
+            ("POST", "/api/v1/integration-claims"),
+            ("OPTIONS", "/api/v1/integration-claims"),
+            ("QUERY", "/api/v1/integration-claims"),
+        ] {
+            assert!(
+                routes.upstream(method, path).is_none(),
+                "{method} {path} must stay on Node"
+            );
+        }
+    }
+
+    #[test]
+    fn an_explicit_head_claims_route_is_accepted() {
+        let routes = parse_with_health(
+            r#"
+"GET /api/v1/integration-claims" = { mode = "on", upstream = "health" }
+"HEAD /api/v1/integration-claims" = { mode = "on", upstream = "health" }
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            routes
+                .upstream("HEAD", "/api/v1/integration-claims")
+                .unwrap()
+                .authority(),
+            "api-health:3110"
+        );
+    }
+
+    #[test]
     fn off_routes_never_match() {
         let routes = parse(
             r#"
@@ -820,6 +888,14 @@ head = "http://api-head:3111"
             "GET /internal/*",
             "/health",
             "/internal/health",
+            "POST /api/v1/integration-claims",
+            "OPTIONS /api/v1/integration-claims",
+            "GET /api/v1/integration-claims/",
+            "GET /API/v1/integration-claims",
+            "GET /api/v1/integration%2Dclaims",
+            "GET /api/v1/integration-claims/*",
+            "GET /api/v1/*",
+            "/api/v1/integration-claims",
         ] {
             let text = format!(
                 "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"{key}\" = {{ mode = \"on\", upstream = \"health\" }}\n"

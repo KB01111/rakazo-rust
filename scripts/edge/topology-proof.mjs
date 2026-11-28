@@ -445,6 +445,119 @@ async function main() {
     routedToRustBy: "access-control-allow-origin absent on edge and present on direct Node",
   };
 
+  // 0b. The exact public integration-claims target is Rust; every variant stays on Node. The
+  // seed in edge-topology.ts makes the newest approved row for one claim the published website,
+  // and the null-website and no-claim rows must disappear.
+  mark("claims");
+  const directClaims = await fetch(`${API}/api/v1/integration-claims`, crossOrigin);
+  const directClaimsBody = await directClaims.text();
+  assert(directClaims.status === 200, `direct Node claims answered ${directClaims.status}`);
+  assert(
+    directClaims.headers.get("cache-control") === "public, max-age=300",
+    `direct Node claims cache-control is ${directClaims.headers.get("cache-control")}`,
+  );
+  assert(
+    directClaims.headers.get("access-control-allow-origin") === ORIGIN,
+    "direct Node claims is missing its CORS header",
+  );
+  const seeded = JSON.parse(directClaimsBody);
+  assert(
+    Array.isArray(seeded.claims) && seeded.claims.length === 1,
+    `direct Node claims seeded ${JSON.stringify(seeded)}`,
+  );
+  assert(
+    seeded.claims[0].slug === "topology-claims",
+    `direct Node claims slug is ${seeded.claims[0].slug}`,
+  );
+  assert(
+    seeded.claims[0].website === "https://new.rakazo.test",
+    `direct Node claims website is ${seeded.claims[0].website}`,
+  );
+
+  const edgeClaims = await fetch(`${EDGE}/api/v1/integration-claims`, crossOrigin);
+  const edgeClaimsBody = await edgeClaims.text();
+  assert(edgeClaims.status === 200, `edge claims answered ${edgeClaims.status}`);
+  assert(
+    edgeClaims.headers.get("content-type") === "application/json",
+    `edge claims content-type is ${edgeClaims.headers.get("content-type")}`,
+  );
+  assert(
+    edgeClaims.headers.get("cache-control") === "public, max-age=300",
+    `edge claims cache-control is ${edgeClaims.headers.get("cache-control")}`,
+  );
+  assert(
+    edgeClaimsBody === directClaimsBody,
+    `edge claims ${edgeClaimsBody} differs from Node claims ${directClaimsBody}`,
+  );
+  assert(
+    edgeClaims.headers.get("access-control-allow-origin") === null,
+    "edge claims carries Node CORS headers; it did not reach the Rust service",
+  );
+  const edgeClaimsJson = JSON.parse(edgeClaimsBody);
+  assert(
+    Object.keys(edgeClaimsJson.claims[0]).join(",") === "slug,website",
+    `edge claims field order is ${Object.keys(edgeClaimsJson.claims[0]).join(",")}`,
+  );
+
+  const claimsHead = await fetch(`${EDGE}/api/v1/integration-claims`, {
+    method: "HEAD",
+    ...crossOrigin,
+  });
+  assert(claimsHead.status === 200, `edge HEAD claims answered ${claimsHead.status}`);
+  assert((await claimsHead.text()) === "", "edge HEAD claims returned a body");
+  assert(
+    claimsHead.headers.get("content-type") === "application/json",
+    `edge HEAD claims content-type is ${claimsHead.headers.get("content-type")}`,
+  );
+  assert(
+    claimsHead.headers.get("cache-control") === "public, max-age=300",
+    `edge HEAD claims cache-control is ${claimsHead.headers.get("cache-control")}`,
+  );
+  assert(
+    claimsHead.headers.get("access-control-allow-origin") === null,
+    "edge HEAD claims carries Node CORS headers; it did not reach the Rust service",
+  );
+
+  // A method the Rust route does not own and an encoded path must both reach Node. Node's CORS
+  // header proves it answered, and the direct Node reply must match byte for byte.
+  for (const [label, path, init] of [
+    ["POST", "/api/v1/integration-claims", { method: "POST" }],
+    ["encoded", "/api/v1/integration%2Dclaims", {}],
+    ["query", "/api/v1/integration-claims?x=1", {}],
+  ]) {
+    const direct = await fetch(`${API}${path}`, { ...init, ...crossOrigin });
+    const directBody = await direct.text();
+    const throughEdge = await fetch(`${EDGE}${path}`, { ...init, ...crossOrigin });
+    const throughEdgeBody = await throughEdge.text();
+    assert(
+      throughEdge.status === direct.status,
+      `edge ${label} claims answered ${throughEdge.status}, Node ${direct.status}`,
+    );
+    assert(
+      throughEdgeBody === directBody,
+      `edge ${label} claims body ${throughEdgeBody} differs from Node ${directBody}`,
+    );
+    assert(
+      throughEdge.headers.get("access-control-allow-origin") === ORIGIN,
+      `edge ${label} claims did not reach Node`,
+    );
+  }
+
+  report.steps.claims = {
+    edge: 200,
+    directNode: 200,
+    body: edgeClaimsBody,
+    oneClaim: true,
+    newestWebsite: "https://new.rakazo.test",
+    nullWebsiteSkipped: true,
+    cacheControl: "public, max-age=300",
+    head: 200,
+    postStayedOnNode: true,
+    encodedStayedOnNode: true,
+    queryStayedOnNode: true,
+    routedToRustBy: "access-control-allow-origin absent on edge and present on direct Node",
+  };
+
   // 1. Signup through the edge. The Set-Cookie must survive and be accepted back.
   mark("signup");
   const email = `edge-proof-${Date.now()}-${randomBytes(4).toString("hex")}@rakazo.test`;

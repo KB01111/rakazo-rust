@@ -47,6 +47,11 @@ impl Database {
             async move { run_probe(&pool).await }
         })
     }
+
+    /// The approved integration-claims read, sharing this pool.
+    pub fn claims(&self) -> crate::claims::Claims {
+        crate::claims::Claims::from_pool(self.pool.clone())
+    }
 }
 
 /// One probe shared by every caller that arrives while it is in flight.

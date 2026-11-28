@@ -10,7 +10,10 @@
         "signup": {
           "status": 200,
           "setCookieCount": 2,
-          "cookieNames": ["better-auth.session_token", "rakazo_last_sign_in"],
+          "cookieNames": [
+            "better-auth.session_token",
+            "rakazo_last_sign_in"
+          ],
           "httpOnly": true
         },
         "rpc": {
@@ -61,7 +64,7 @@
       }
     },
     "compose": {
-      "runner": "pnpm test:edge-topology",
+      "runner": "pnpm test:edge-topology (full build)",
       "edge": "http://edge:3100",
       "steps": {
         "health": {
@@ -82,10 +85,27 @@
           "routedToRust": true,
           "routedToRustBy": "access-control-allow-origin absent on edge and present on direct Node"
         },
+        "claims": {
+          "edge": 200,
+          "directNode": 200,
+          "body": "{\"claims\":[{\"slug\":\"topology-claims\",\"website\":\"https://new.rakazo.test\"}]}",
+          "oneClaim": true,
+          "newestWebsite": "https://new.rakazo.test",
+          "nullWebsiteSkipped": true,
+          "cacheControl": "public, max-age=300",
+          "head": 200,
+          "postStayedOnNode": true,
+          "encodedStayedOnNode": true,
+          "queryStayedOnNode": true,
+          "routedToRustBy": "access-control-allow-origin absent on edge and present on direct Node"
+        },
         "signup": {
           "status": 200,
           "setCookieCount": 2,
-          "cookieNames": ["better-auth.session_token", "rakazo_last_sign_in"],
+          "cookieNames": [
+            "better-auth.session_token",
+            "rakazo_last_sign_in"
+          ],
           "httpOnly": true
         },
         "rpc": {
@@ -110,7 +130,7 @@
           "afterAbort": 200
         },
         "export": {
-          "bytes": 761,
+          "bytes": 760,
           "entries": 2,
           "contentType": "application/zip",
           "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""

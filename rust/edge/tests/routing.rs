@@ -20,6 +20,7 @@ health = "{health_url}"
 "GET /health" = {{ mode = "on", upstream = "health" }}
 "GET /ready" = {{ mode = "on", upstream = "health" }}
 "HEAD /ready" = {{ mode = "on", upstream = "health" }}
+"GET /api/v1/integration-claims" = {{ mode = "on", upstream = "health" }}
 "#,
     )
 }
@@ -111,6 +112,97 @@ async fn exact_health_and_ready_use_the_health_upstream() {
     assert!(
         node.records().is_empty(),
         "exact health routes must not reach Node"
+    );
+
+    edge.stop().await;
+    node.stop().await;
+    health.stop().await;
+}
+
+#[tokio::test]
+async fn exact_integration_claims_uses_the_health_upstream_and_variants_stay_on_node() {
+    let (node, health) = upstreams().await;
+    let edge = Edge::start_routed(&node.url(), &routes(&health.url())).await;
+    let client = TestClient::new();
+
+    for method in ["GET", "HEAD"] {
+        let result = client
+            .send(
+                edge.addr,
+                method,
+                "/api/v1/integration-claims",
+                &[],
+                body_empty(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.status, StatusCode::OK, "{method}");
+        assert_eq!(result.header("x-upstream"), Some("health"), "{method}");
+        assert_eq!(
+            result.header("content-type"),
+            Some("application/json"),
+            "{method}"
+        );
+        if method == "HEAD" {
+            assert!(result.body.is_empty(), "{method}");
+        } else {
+            assert_eq!(result.body, Bytes::from_static(HEALTH_BODY), "{method}");
+        }
+    }
+
+    let fallbacks = [
+        ("POST", "/api/v1/integration-claims"),
+        ("OPTIONS", "/api/v1/integration-claims"),
+        ("GET", "/api/v1/integration-claims/"),
+        ("GET", "/API/v1/integration-claims"),
+        ("GET", "/api/v1/INTEGRATION-CLAIMS"),
+        ("GET", "/api/v1/integration%2Dclaims"),
+        ("GET", "/api/v1/integration-claims?x=1"),
+        ("GET", "/api/v1/integration-claims?"),
+        ("GET", "/api/v1/integration-claims/confirm"),
+    ];
+    for (method, path) in fallbacks {
+        let result = client
+            .send(edge.addr, method, path, &[], body_empty())
+            .await
+            .unwrap();
+        assert_eq!(result.status, StatusCode::OK, "{method} {path}");
+        assert_eq!(result.header("x-upstream"), Some("node"), "{method} {path}");
+        assert_eq!(result.body, Bytes::from(path), "{method} {path}");
+    }
+
+    let health_targets = health
+        .records()
+        .iter()
+        .map(|record| {
+            record
+                .uri
+                .path_and_query()
+                .map(|value| value.as_str().to_string())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        health_targets,
+        ["/api/v1/integration-claims", "/api/v1/integration-claims"]
+    );
+    let node_targets = node
+        .records()
+        .iter()
+        .map(|record| {
+            record
+                .uri
+                .path_and_query()
+                .map(|value| value.as_str().to_string())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        node_targets,
+        fallbacks
+            .iter()
+            .map(|(_, path)| path.to_string())
+            .collect::<Vec<_>>()
     );
 
     edge.stop().await;

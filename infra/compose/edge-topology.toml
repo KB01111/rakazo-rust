@@ -9,3 +9,4 @@ health = "http://api-health:3110"
 [routes]
 "GET /health" = { mode = "on", upstream = "health" }
 "GET /ready" = { mode = "on", upstream = "health" }
+"GET /api/v1/integration-claims" = { mode = "on", upstream = "health" }
