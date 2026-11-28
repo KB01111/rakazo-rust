@@ -174,4 +174,12 @@ Run only with `EDGE_BIN` set; skip otherwise.
 3. Mechanical no-buffering check and CI job in both workflow copies.
 4. Dockerfile/compose topology wiring.
 5. Topology run with signup cookies, RPC SSE, ZIP export, and device socket.
-6. Only then preview, then production trial with `TRUSTED_PROXIES=caddy,edge` and a one-config rollback.
+6. Preview complete (2026-11-28) through a preview-only Caddy listener, with `TRUSTED_PROXIES=caddy,edge` and a live one-config rollback. The production trial still needs production Caddy routing, a deploy health gate, and a rehearsed rollback before any traffic moves.
+
+## Caddy preview result (2026-11-28)
+
+`pnpm test:edge-preview --skip-build` passed. A preview-only Compose overlay puts Caddy on `:8080` in front of `edge:3100` with `flush_interval -1`; the API alone trusts `caddy,edge`; the preview has its own project and default port 3200. Through Caddy the proof returned the exact Rust `/health` and `/ready` bodies with no Node CORS, claims byte-equal to Node, presets `200` byte-equal with `401`/`403`, both signup cookies, an authenticated `me`, SSE initial and live frames, a ZIP with `no-store`, a `101` device upgrade with ping/pong and a `session-ended` revocation, and `/internal/*` 404. Ten failed sign-ins with different spoofed `X-Forwarded-For` values shared one bucket and the eleventh was 429; a direct request from the API container (a different address) stayed 401. The Caddy access log kept production's redaction classes: synthetic canaries in Cookie, Authorization, Referer, and a token URI never appeared, and the export token was `token=REDACTED`.
+
+Rollback: `edge-preview-off.toml` sets every route off with the same upstream names. `EDGE_PREVIEW_ROUTES` plus recreating only the edge sent `/health`, `/ready`, claims, and presets back to Node with Node's bodies and headers while the Caddy container ID and edge image ID stayed unchanged. Removing the variable and recreating the edge restored Rust ownership. Evidence is `rust/edge/report/edge-preview-proof.json`; the existing `pnpm test:edge-topology --skip-build` gate still passes.
+
+Remaining production risk is not the transport surface but deployment wiring: a production Caddy route to the edge, `TRUSTED_PROXIES=caddy,edge`, a rollback that does not require an image rebuild, and monitoring that distinguishes Rust from Node ownership.

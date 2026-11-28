@@ -1,0 +1,17 @@
+# One-config rollback for the Caddy-fronted preview. Every route is off, so the edge forwards
+# everything to the Node API while keeping the same upstream names as the live topology table.
+# Select it by recreating only the edge with:
+#   EDGE_PREVIEW_ROUTES=/etc/rakazo/edge-preview-off.toml \
+#     docker compose -p <project> -f infra/compose/docker-compose.topology.yml \
+#       -f infra/compose/docker-compose.edge-preview.yml up -d --no-deps --force-recreate edge
+# Restore by dropping EDGE_PREVIEW_ROUTES and recreating the edge the same way.
+
+[upstreams]
+node = "http://api:3100"
+health = "http://api-health:3110"
+
+[routes]
+"GET /health" = "off"
+"GET /ready" = "off"
+"GET /api/v1/integration-claims" = "off"
+"POST /rpc/capabilities/sourcePresets" = "off"

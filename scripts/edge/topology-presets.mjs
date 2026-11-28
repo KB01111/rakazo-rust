@@ -13,7 +13,9 @@ export const setCookiesOf = (response) =>
 
 /**
  * Proves the exact POST target through the edge, its 401/403 refusals, and that every other form
- * stays on Node. Returns the report step.
+ * stays on Node. `expectRust` false proves the same flow after the one-config rollback, when the
+ * edge sends every target to Node.
+ * Returns the report step.
  */
 export async function proveSourcePresets({
   api,
@@ -23,6 +25,7 @@ export async function proveSourcePresets({
   cookies,
   assert,
   rememberCookies,
+  expectRust = true,
 }) {
   const presetsHeaders = {
     "content-type": "application/json",
@@ -30,6 +33,19 @@ export async function proveSourcePresets({
     cookie: cookieHeader(),
   };
   const outgoingCookieNames = new Set(cookies.keys());
+  const expectEdgeOwnership = (label, nodeValue, edgeValue) => {
+    if (expectRust) {
+      assert(
+        edgeValue === "x-rakazo-build",
+        `${label} expose header is ${edgeValue}; it did not reach Rust`,
+      );
+    } else {
+      assert(
+        edgeValue === nodeValue,
+        `${label} expose header ${edgeValue} differs from Node ${nodeValue}; the rollback did not reach Node`,
+      );
+    }
+  };
   const directPresets = await fetch(`${api}${PRESETS_PATH}`, {
     method: "POST",
     headers: presetsHeaders,
@@ -106,9 +122,10 @@ export async function proveSourcePresets({
     edgePresets.headers.get("x-rakazo-build") === directPresetsBuild,
     `edge presets build ${edgePresets.headers.get("x-rakazo-build")} differs from Node ${directPresetsBuild}`,
   );
-  assert(
-    edgePresets.headers.get("access-control-expose-headers") === "x-rakazo-build",
-    `edge presets expose header is ${edgePresets.headers.get("access-control-expose-headers")}`,
+  expectEdgeOwnership(
+    "edge presets",
+    directPresets.headers.get("access-control-expose-headers"),
+    edgePresets.headers.get("access-control-expose-headers"),
   );
   // Rust forwards Node's renewed cookies only for names the client sent, exactly as Node does.
   assert(
@@ -152,9 +169,10 @@ export async function proveSourcePresets({
     anonymous.headers.get("access-control-allow-origin") === origin,
     `edge 401 CORS is ${anonymous.headers.get("access-control-allow-origin")}`,
   );
-  assert(
-    anonymous.headers.get("access-control-expose-headers") === "x-rakazo-build",
-    `edge 401 expose header is ${anonymous.headers.get("access-control-expose-headers")}`,
+  expectEdgeOwnership(
+    "edge 401",
+    directAnonymous.headers.get("access-control-expose-headers"),
+    anonymous.headers.get("access-control-expose-headers"),
   );
 
   // An untrusted Origin: Node's exact 403 envelope, through the edge.
@@ -190,9 +208,10 @@ export async function proveSourcePresets({
     refused.headers.get("access-control-allow-origin") === null,
     "edge 403 echoes an untrusted Origin",
   );
-  assert(
-    refused.headers.get("access-control-expose-headers") === "x-rakazo-build",
-    `edge 403 expose header is ${refused.headers.get("access-control-expose-headers")}`,
+  expectEdgeOwnership(
+    "edge 403",
+    directRefused.headers.get("access-control-expose-headers"),
+    refused.headers.get("access-control-expose-headers"),
   );
 
   // Every other method, a trailing slash, a query string, a mixed-case path, or an encoded path
@@ -255,7 +274,10 @@ export async function proveSourcePresets({
     untrustedOrigin: 403,
     fallbacksStayedOnNode: fallbacks.map(([method, path]) => `${method} ${path}`),
     sidecarOutage: "unit tests cover 503 + Retry-After; this proof never stops Node",
-    routedToRustBy:
-      "the presets body plus access-control-expose-headers x-rakazo-build (Node also exposes x-voice-id)",
+    routedToRust: expectRust,
+    ownership: expectRust ? "rust" : "node",
+    routedBy: expectRust
+      ? "the presets body plus access-control-expose-headers x-rakazo-build (Node also exposes x-voice-id)"
+      : "the presets body plus Node's access-control-expose-headers x-rakazo-build,x-voice-id",
   };
 }

@@ -1,0 +1,44 @@
+# Preview-only public listener for the Caddy-fronted edge gate. It proxies every request to the
+# transport-only Rust edge, which decides between Rust and Node; production traffic and
+# Caddyfile.prod stay untouched.
+#
+# The listener is plain HTTP on purpose: TLS/ACME is already Caddy's proven production surface and
+# is not the new risk this gate measures.
+{
+	admin off
+}
+
+# The same redaction classes as the production access log. Caddy already masks Authorization and
+# Cookie; these filters also drop them, Set-Cookie, Referer (a page URL can hold a reset token), and
+# the one-time tokens and screen capabilities the app carries in URLs.
+(access_log) {
+	log {
+		output stdout
+		format filter {
+			wrap json
+			request>headers>Authorization delete
+			request>headers>Proxy-Authorization delete
+			request>headers>Cookie delete
+			request>headers>Referer delete
+			resp_headers>Set-Cookie delete
+			# Native sign-in redirects carry the session cookie in the app callback URL.
+			resp_headers>Location delete
+			request>uri regexp "(/reset-password/|/novnc/session/[a-z]+/|/api/v1/pages/shared/|^/p/)[^/?#&]*|([?&](?:token|_token|code|state|ticket|access_token|id_token|hub\.verify_token|path)=)[^&#]*" "${1}${2}REDACTED"
+		}
+	}
+}
+
+:8080 {
+	import access_log
+
+	# A dynamic upstream re-resolves the edge every second, so recreating only the edge (the
+	# rollback) works without restarting Caddy and without a new image. `flush_interval -1` keeps
+	# SSE frames live; upgrades keep their default handling.
+	reverse_proxy {
+		dynamic a edge 3100 {
+			refresh 1s
+		}
+		flush_interval -1
+		header_up X-Forwarded-For {client_ip}
+	}
+}

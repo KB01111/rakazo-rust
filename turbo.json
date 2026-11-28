@@ -8,7 +8,12 @@
     "COREPACK_ENABLE_DOWNLOAD_PROMPT",
     "EDGE_BASE_URL",
     "EDGE_BIN",
+    "EDGE_PREVIEW_PORT",
+    "EDGE_PREVIEW_ROUTES",
     "HEALTH_PARITY",
+    "PREVIEW_BASE_URL",
+    "PREVIEW_EXPECT",
+    "PREVIEW_SCOPE",
     "WEB_ORIGIN"
   ],
   "globalDependencies": ["scripts/build-server.mjs", "tsconfig.base.json"],

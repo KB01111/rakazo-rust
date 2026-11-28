@@ -7,14 +7,19 @@ import path from "node:path";
 import { computerNetworkNameFor } from "@rakazo/sandbox-supervisor/computer-spec";
 
 export const topologyComposeFile = path.resolve("infra/compose/docker-compose.topology.yml");
+export const edgePreviewComposeFile = path.resolve("infra/compose/docker-compose.edge-preview.yml");
 
 export type Compose = (args: string[], capture?: boolean, timeoutMs?: number) => string;
 
-export function composeRunner(project: string, env: NodeJS.ProcessEnv): Compose {
+export function composeRunner(
+  project: string,
+  env: NodeJS.ProcessEnv,
+  files: string[] = [topologyComposeFile],
+): Compose {
   return (args, capture = false, timeoutMs) =>
     command(
       "docker",
-      ["compose", "--project-name", project, "--file", topologyComposeFile, ...args],
+      ["compose", "--project-name", project, ...files.flatMap((file) => ["--file", file]), ...args],
       env,
       capture,
       timeoutMs,

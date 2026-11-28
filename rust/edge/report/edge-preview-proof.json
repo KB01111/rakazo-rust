@@ -1,0 +1,412 @@
+{
+  "proof": "rust-edge-caddy-preview",
+  "ok": true,
+  "date": "2026-11-28",
+  "previewOrigin": "http://127.0.0.1:3200",
+  "previewPort": 3200,
+  "composeProject": "rakazo-edge-preview-77052-mx0de5ne",
+  "stack": [
+    "infra/compose/docker-compose.topology.yml",
+    "infra/compose/docker-compose.edge-preview.yml"
+  ],
+  "rollback": {
+    "config": "infra/compose/edge-preview-off.toml",
+    "selector": "EDGE_PREVIEW_ROUTES",
+    "caddyContainerUnchanged": true,
+    "edgeContainerRecreated": true,
+    "edgeImageUnchanged": true,
+    "nodeOwned": {
+      "health": "node",
+      "claims": "node",
+      "presets": "node"
+    },
+    "restoredRust": {
+      "health": "rust",
+      "claims": "rust",
+      "presets": "rust"
+    }
+  },
+  "accessLog": {
+    "classes": [
+      "Authorization",
+      "Proxy-Authorization",
+      "Cookie",
+      "Referer",
+      "Set-Cookie",
+      "Location"
+    ],
+    "tokenUriRedacted": true,
+    "canariesAbsent": true
+  },
+  "clientIdentity": {
+    "spoofedForwardedForAttempts": 10,
+    "oneClientBucket": true,
+    "blocked": 429,
+    "directClientStatus": 401,
+    "directClientBlocked": false,
+    "bucketIsolation": "the disposable rateLimit table is cleared between phases; each phase still proves 10 allowed then 429"
+  },
+  "runs": {
+    "on": {
+      "preview": "http://caddy:8080",
+      "api": "http://api:3100",
+      "origin": "http://127.0.0.1:3200",
+      "expect": "rust",
+      "scope": "full",
+      "steps": {
+        "health": {
+          "edge": 200,
+          "ready": 200,
+          "healthBody": "{\"ok\":true}",
+          "readyBody": "{\"ok\":true,\"degraded\":false}",
+          "headHealth": 200,
+          "headReady": 200,
+          "directNodeHealth": 200,
+          "directNodeReady": 200,
+          "ownedBy": "rust",
+          "queryFallbackToNode": 200,
+          "nodeOnlyFallback": 426,
+          "routedBy": "access-control-allow-origin absent through Caddy and present on direct Node"
+        },
+        "claims": {
+          "edge": 200,
+          "directNode": 200,
+          "body": "{\"claims\":[{\"slug\":\"topology-claims\",\"website\":\"https://new.rakazo.test\"}]}",
+          "oneClaim": true,
+          "newestWebsite": "https://new.rakazo.test",
+          "nullWebsiteSkipped": true,
+          "cacheControl": "public, max-age=300",
+          "head": 200,
+          "postStayedOnNode": true,
+          "encodedStayedOnNode": true,
+          "queryStayedOnNode": true,
+          "ownedBy": "rust"
+        },
+        "signup": {
+          "status": 200,
+          "setCookieCount": 2,
+          "cookieNames": [
+            "better-auth.session_token",
+            "rakazo_last_sign_in"
+          ],
+          "httpOnly": true
+        },
+        "presets": {
+          "edge": 200,
+          "directNode": 200,
+          "bodyByteEqual": true,
+          "entries": [
+            "github",
+            "linear",
+            "notion",
+            "executor"
+          ],
+          "contentType": "application/json",
+          "cacheControl": "no-store",
+          "cors": true,
+          "buildHeader": true,
+          "renewalCookies": [],
+          "anonymous": 401,
+          "untrustedOrigin": 403,
+          "fallbacksStayedOnNode": [
+            "GET /rpc/capabilities/sourcePresets",
+            "OPTIONS /rpc/capabilities/sourcePresets",
+            "PUT /rpc/capabilities/sourcePresets",
+            "POST /rpc/capabilities/sourcePresets/",
+            "POST /rpc/capabilities/sourcePresets?x=1",
+            "POST /RPC/capabilities/sourcePresets",
+            "POST /rpc/capabilities/source%50resets"
+          ],
+          "sidecarOutage": "unit tests cover 503 + Retry-After; this proof never stops Node",
+          "routedToRust": true,
+          "ownership": "rust",
+          "routedBy": "the presets body plus access-control-expose-headers x-rakazo-build (Node also exposes x-voice-id)"
+        },
+        "rpc": {
+          "procedure": "me",
+          "email": "edge-preview-1795867961894-e4070344@rakazo.test",
+          "userId": "1nD7QZS0fGRcB0koS9qHCbdBVbHkxNpr",
+          "spaceId": "72bcda7faf0dbc76e37b5b3e2c619af8"
+        },
+        "stream": {
+          "firstFrameMs": 0,
+          "initialTypes": [
+            "artifacts",
+            "computerUpdates",
+            "deploymentModel",
+            "meetings",
+            "organizations",
+            "pages",
+            "preferences",
+            "roster",
+            "routines",
+            "runs"
+          ],
+          "liveFrames": 2,
+          "afterAbort": 200,
+          "transport": "Caddy flush_interval -1"
+        },
+        "export": {
+          "bytes": 764,
+          "entries": 2,
+          "type": "application/zip",
+          "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""
+        },
+        "device": {
+          "paired": true,
+          "upgrade": 101,
+          "pong": true,
+          "plainGet": 426,
+          "unknownToken": 401,
+          "extraPath": 404,
+          "trailingSlash": 404,
+          "wrongMethod": 404
+        },
+        "internal": {
+          "health": 404,
+          "encodedHealth": 404,
+          "directHealth": 200
+        },
+        "revocation": {
+          "upgrade": 401,
+          "reason": "session-ended"
+        },
+        "rateLimit": {
+          "attempts": 10,
+          "spoofedForwardedFor": 10,
+          "blocked": 429,
+          "oneClientBucket": true,
+          "retryAfterHeader": true
+        }
+      },
+      "canaries": {
+        "cookie": "preview-canary-cookie-d0a9344049a8705e",
+        "authorization": "preview-canary-auth-9fda62ebfa4841c8",
+        "referer": "preview-canary-referer-f6303c86722fc576",
+        "uri": "preview-canary-uri-625b5a5812563e43"
+      },
+      "ok": true
+    },
+    "rollback": {
+      "preview": "http://caddy:8080",
+      "api": "http://api:3100",
+      "origin": "http://127.0.0.1:3200",
+      "expect": "node",
+      "scope": "full",
+      "steps": {
+        "health": {
+          "edge": 200,
+          "ready": 200,
+          "healthBody": "{\"ok\":true}",
+          "readyBody": "{\"ok\":true,\"degraded\":false}",
+          "headHealth": 200,
+          "headReady": 200,
+          "directNodeHealth": 200,
+          "directNodeReady": 200,
+          "ownedBy": "node",
+          "queryFallbackToNode": 200,
+          "nodeOnlyFallback": 426,
+          "routedBy": "access-control-allow-origin present through Caddy after the rollback"
+        },
+        "claims": {
+          "edge": 200,
+          "directNode": 200,
+          "body": "{\"claims\":[{\"slug\":\"topology-claims\",\"website\":\"https://new.rakazo.test\"}]}",
+          "oneClaim": true,
+          "newestWebsite": "https://new.rakazo.test",
+          "nullWebsiteSkipped": true,
+          "cacheControl": "public, max-age=300",
+          "head": 200,
+          "postStayedOnNode": true,
+          "encodedStayedOnNode": true,
+          "queryStayedOnNode": true,
+          "ownedBy": "node"
+        },
+        "signup": {
+          "status": 200,
+          "setCookieCount": 2,
+          "cookieNames": [
+            "better-auth.session_token",
+            "rakazo_last_sign_in"
+          ],
+          "httpOnly": true
+        },
+        "presets": {
+          "edge": 200,
+          "directNode": 200,
+          "bodyByteEqual": true,
+          "entries": [
+            "github",
+            "linear",
+            "notion",
+            "executor"
+          ],
+          "contentType": "application/json",
+          "cacheControl": "no-store",
+          "cors": true,
+          "buildHeader": true,
+          "renewalCookies": [],
+          "anonymous": 401,
+          "untrustedOrigin": 403,
+          "fallbacksStayedOnNode": [
+            "GET /rpc/capabilities/sourcePresets",
+            "OPTIONS /rpc/capabilities/sourcePresets",
+            "PUT /rpc/capabilities/sourcePresets",
+            "POST /rpc/capabilities/sourcePresets/",
+            "POST /rpc/capabilities/sourcePresets?x=1",
+            "POST /RPC/capabilities/sourcePresets",
+            "POST /rpc/capabilities/source%50resets"
+          ],
+          "sidecarOutage": "unit tests cover 503 + Retry-After; this proof never stops Node",
+          "routedToRust": false,
+          "ownership": "node",
+          "routedBy": "the presets body plus Node's access-control-expose-headers x-rakazo-build,x-voice-id"
+        },
+        "rpc": {
+          "procedure": "me",
+          "email": "edge-preview-1795867971955-2e9a9acf@rakazo.test",
+          "userId": "HbuV8wudSi7pK5dUeBtbynkgN47xjKYK",
+          "spaceId": "7ce4cfec796b450b7f559005857bfa03"
+        },
+        "stream": {
+          "firstFrameMs": 0,
+          "initialTypes": [
+            "artifacts",
+            "computerUpdates",
+            "deploymentModel",
+            "meetings",
+            "organizations",
+            "pages",
+            "preferences",
+            "roster",
+            "routines",
+            "runs"
+          ],
+          "liveFrames": 2,
+          "afterAbort": 200,
+          "transport": "Caddy flush_interval -1"
+        },
+        "export": {
+          "bytes": 763,
+          "entries": 2,
+          "type": "application/zip",
+          "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""
+        },
+        "device": {
+          "paired": true,
+          "upgrade": 101,
+          "pong": true,
+          "plainGet": 426,
+          "unknownToken": 401,
+          "extraPath": 404,
+          "trailingSlash": 404,
+          "wrongMethod": 404
+        },
+        "internal": {
+          "health": 404,
+          "encodedHealth": 404,
+          "directHealth": 200
+        },
+        "revocation": {
+          "upgrade": 401,
+          "reason": "session-ended"
+        },
+        "rateLimit": {
+          "attempts": 10,
+          "spoofedForwardedFor": 10,
+          "blocked": 429,
+          "oneClientBucket": true,
+          "retryAfterHeader": true
+        }
+      },
+      "canaries": {
+        "cookie": "preview-canary-cookie-91dce9c10d08de94",
+        "authorization": "preview-canary-auth-5fc3eb032bb87662",
+        "referer": "preview-canary-referer-30b6166aceb4d862",
+        "uri": "preview-canary-uri-d82510cdfee64212"
+      },
+      "ok": true
+    },
+    "restored": {
+      "preview": "http://caddy:8080",
+      "api": "http://api:3100",
+      "origin": "http://127.0.0.1:3200",
+      "expect": "rust",
+      "scope": "quick",
+      "steps": {
+        "health": {
+          "edge": 200,
+          "ready": 200,
+          "healthBody": "{\"ok\":true}",
+          "readyBody": "{\"ok\":true,\"degraded\":false}",
+          "headHealth": 200,
+          "headReady": 200,
+          "directNodeHealth": 200,
+          "directNodeReady": 200,
+          "ownedBy": "rust",
+          "queryFallbackToNode": 200,
+          "nodeOnlyFallback": 426,
+          "routedBy": "access-control-allow-origin absent through Caddy and present on direct Node"
+        },
+        "claims": {
+          "edge": 200,
+          "directNode": 200,
+          "body": "{\"claims\":[{\"slug\":\"topology-claims\",\"website\":\"https://new.rakazo.test\"}]}",
+          "oneClaim": true,
+          "newestWebsite": "https://new.rakazo.test",
+          "nullWebsiteSkipped": true,
+          "cacheControl": "public, max-age=300",
+          "head": 200,
+          "postStayedOnNode": true,
+          "encodedStayedOnNode": true,
+          "queryStayedOnNode": true,
+          "ownedBy": "rust"
+        },
+        "signup": {
+          "status": 200,
+          "setCookieCount": 2,
+          "cookieNames": [
+            "better-auth.session_token",
+            "rakazo_last_sign_in"
+          ],
+          "httpOnly": true
+        },
+        "presets": {
+          "edge": 200,
+          "directNode": 200,
+          "bodyByteEqual": true,
+          "entries": [
+            "github",
+            "linear",
+            "notion",
+            "executor"
+          ],
+          "contentType": "application/json",
+          "cacheControl": "no-store",
+          "cors": true,
+          "buildHeader": true,
+          "renewalCookies": [],
+          "anonymous": 401,
+          "untrustedOrigin": 403,
+          "fallbacksStayedOnNode": [
+            "GET /rpc/capabilities/sourcePresets",
+            "OPTIONS /rpc/capabilities/sourcePresets",
+            "PUT /rpc/capabilities/sourcePresets",
+            "POST /rpc/capabilities/sourcePresets/",
+            "POST /rpc/capabilities/sourcePresets?x=1",
+            "POST /RPC/capabilities/sourcePresets",
+            "POST /rpc/capabilities/source%50resets"
+          ],
+          "sidecarOutage": "unit tests cover 503 + Retry-After; this proof never stops Node",
+          "routedToRust": true,
+          "ownership": "rust",
+          "routedBy": "the presets body plus access-control-expose-headers x-rakazo-build (Node also exposes x-voice-id)"
+        },
+        "rpc": {
+          "skipped": "quick scope"
+        }
+      },
+      "ok": true
+    }
+  }
+}
