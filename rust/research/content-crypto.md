@@ -10,9 +10,9 @@ CONDITIONAL for `$sealed` JSON and blind-index tokens. They depend on JavaScript
 
 ## Proof status (2026-11-28)
 
-`rust/units/content-crypto` now proves the two portable primitives in both directions against the TypeScript functions: 20 native tests and 9 cross-language cases pass. Fixed synthetic vectors pin the exact AAD, IV/tag layout, and canonical unpadded base64url body for `rkz1` text and key wrap. The production functions still have no IV seam; the fixed vectors were generated with Node's AES-256-GCM directly and are only test data.
+`rust/units/content-crypto` now proves the three portable primitives in both directions against the TypeScript functions: 41 native tests and 16 cross-language cases pass. Fixed synthetic vectors pin the exact AAD, IV/tag layout, and canonical unpadded base64url body for `rkz1` text and key wrap, plus artifact header, segment framing, and SHA-256 values. The production functions still have no IV or nonce seam; the fixed vectors were generated with Node's AES-256-GCM directly and are only test data. Artifact vectors, chunking, tamper cases, and error parity are documented in `rust/research/content-artifact.md`.
 
-This is a primitive proof, not a Wave 2 completion. No caller-level benchmark exists under ADR-015, no bridge or error-identity design exists, and the key ring, PostgreSQL store, Prisma extension, RLS, policy, and master-key lookup remain TypeScript. Artifact streaming, `$sealed` JSON, and blind-index tokens are unchanged.
+This is a primitive and artifact-stream proof, not a Wave 2 completion. No caller-level benchmark exists under ADR-015, no bridge or error-identity design exists, and the key ring, PostgreSQL store, Prisma extension, RLS, policy, artifact stores, asynchronous `keyFor`, and master-key lookup remain TypeScript. `$sealed` JSON and blind-index tokens are unchanged.
 
 One known divergence remains: Rust rejects noncanonical base64url, while Node's `Buffer.from` accepts some padded and noncanonical input. The corpus uses canonical unpadded base64url. Authenticated text that is not valid UTF-8 is read with replacement characters to match Node's `Buffer.toString("utf8")`.
 
@@ -97,11 +97,11 @@ Blockers: NFKC and Unicode version, JS lowercase, and UTF-16 prefix slicing that
 
 ## Required first proof
 
-Text-AEAD and key-wrap vectors now exist in the proof crate, generated with Node's AES-256-GCM directly using fixed synthetic IVs. They are test data, not a production seam. Before any Wave 2 completion claim:
+Text-AEAD, key-wrap, and artifact vectors now exist in the proof crate, generated with Node's AES-256-GCM directly using fixed synthetic IVs or nonce prefixes. They are test data, not a production seam. Before any Wave 2 completion claim:
 
-1. Keep any fixed-IV seam in test-support code only, never production.
-2. Extend the synthetic Node oracle corpus to artifact segment boundaries and the remaining tampering and error cases; text AEAD and key wrapping are covered.
-3. Prove Node decrypts Rust output and Rust decrypts Node output for every covered primitive; this is done for text AEAD and key wrap and remains open for artifacts.
+1. Keep any fixed-IV or fixed-nonce seam in test-support code only, never production.
+2. Extend the synthetic Node oracle corpus to artifact segment boundaries and the remaining tampering and error cases; done. The artifact oracle, chunking matrix, tamper/splice/truncation cases, and error parity are in `rust/research/content-artifact.md`. Text AEAD and key wrapping remain covered by their existing corpus.
+3. Prove Node decrypts Rust output and Rust decrypts Node output for every covered primitive; done for text AEAD, key wrap, and artifacts. No production integration is claimed.
 4. Pin the Node/V8/ICU/Unicode versions in corpus metadata when a versioned corpus is committed.
 5. Benchmark large text and artifact throughput against ADR-015; no caller-level benchmark exists yet.
 

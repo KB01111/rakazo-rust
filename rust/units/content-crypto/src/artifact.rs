@@ -237,7 +237,7 @@ pub struct Opener {
     header: Option<Vec<u8>>,
     prefix: [u8; ARTIFACT_NONCE_PREFIX],
     buffer: Vec<u8>,
-    counter: u32,
+    counter: u64,
 }
 
 impl Opener {
@@ -311,11 +311,12 @@ impl Opener {
         if sealed.len() < ARTIFACT_TAG {
             return Err(truncated());
         }
-        let next = self.counter.checked_add(1).ok_or_else(|| {
-            ContentCryptoError::ArtifactSeal(ARTIFACT_TOO_LONG_MESSAGE.to_string())
-        })?;
+        // TypeScript's counter is a Number and its nonce writer only accepts a
+        // 32-bit value. It decrypts segment 0xFFFFFFFF, then catches the range
+        // error when the next segment is attempted, as an authentication failure.
+        let counter = u32::try_from(self.counter).map_err(|_| authentication_failed())?;
         let header = self.header.as_deref().ok_or_else(header_malformed)?;
-        let nonce = segment_nonce(self.prefix, self.counter);
+        let nonce = segment_nonce(self.prefix, counter);
         let aad = artifact_aad(header, &self.space_id, &self.file_id, final_segment);
         let cipher = Aes256Gcm::new_from_slice(&self.key).map_err(|_| authentication_failed())?;
         let plaintext = cipher
@@ -327,7 +328,7 @@ impl Opener {
                 },
             )
             .map_err(|_| authentication_failed())?;
-        self.counter = next;
+        self.counter += 1;
         Ok(plaintext)
     }
 }
@@ -415,12 +416,52 @@ mod tests {
     }
 
     #[test]
-    fn counter_overflow_is_a_checked_error() {
+    fn counter_limits_are_checked_for_sealer_and_opener() {
         let mut sealer = Sealer::new(&data_key(), "file-1", Some(PREFIX)).expect("sealer");
         sealer.counter = u32::MAX;
         let error = sealer.seal_segment(false).expect_err("overflow");
         assert_eq!(error.name(), "Error");
         assert_eq!(error.to_string(), ARTIFACT_TOO_LONG_MESSAGE);
+
+        let key = data_key();
+        let sealer = Sealer::new(&key, "file-1", Some(PREFIX)).expect("sealer");
+        let header = sealer.header().to_vec();
+        let mut opener = Opener::new(key.clone(), "file-1");
+        opener.header = Some(header.clone());
+        opener.prefix = PREFIX;
+        opener.counter = u64::from(u32::MAX);
+
+        let plaintext = b"last segment";
+        let nonce = segment_nonce(PREFIX, u32::MAX);
+        assert_eq!(
+            nonce,
+            [
+                0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xff, 0xff, 0xff, 0xff
+            ]
+        );
+        let aad = artifact_aad(&header, "space-1", "file-1", true);
+        let cipher = Aes256Gcm::new_from_slice(&key.key).expect("cipher");
+        let sealed = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: &aad,
+                },
+            )
+            .expect("seal");
+
+        assert_eq!(
+            opener.open_segment(&sealed, true).expect("last counter"),
+            plaintext
+        );
+        assert_eq!(opener.counter, 1u64 << 32);
+
+        let error = opener
+            .open_segment(&sealed, true)
+            .expect_err("counter exhausted");
+        assert_eq!(error.name(), "ContentDecryptionError");
+        assert_eq!(error.to_string(), ARTIFACT_AUTHENTICATION_MESSAGE);
     }
 
     #[test]

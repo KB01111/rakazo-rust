@@ -8,11 +8,11 @@ GO for a proof-only Rust implementation of `RKZA\x01` artifact sealing and openi
 
 Implemented in `rust/units/content-crypto/src/artifact.rs` with the test-only CLI operations `seal_artifact`, `open_artifact`, and `parse_artifact_head`.
 
-- Rust: 41 tests pass (8 unit, 17 artifact integration, 16 existing text/wrap integration). They cover every header prefix length, empty/colon/NUL/multibyte/255-byte ids, invalid UTF-8, bad magic, the eight fixed sizes, one/zero/1-byte/9,973-byte chunking, header and segment boundary splits, exact-multiple empty final segments, wrong key/space/file, tamper, drop, append, reorder, duplicate, cross-file splice, truncation, wrong key id before decrypt, the 255/256-byte limit, counter overflow, and secret-free errors.
+- Rust: 41 tests pass (8 unit, 17 artifact integration, 16 existing text/wrap integration). They cover every header prefix length, empty/colon/NUL/multibyte/255-byte ids, invalid UTF-8, bad magic, the eight fixed sizes, one/zero/1-byte/9,973-byte chunking, header and segment boundary splits, exact-multiple empty final segments, wrong key/space/file, tamper, drop, append, reorder, duplicate, cross-file splice, truncation, wrong key id before decrypt, the 255/256-byte limit, both counter limits, and secret-free errors.
 - Cross-language: 16 Node cases pass (7 new artifact cases plus the existing 9). The new cases cover the fixed-prefix seal against an independent Node `createCipheriv` oracle with the full bytes for 0/1 and SHA-256 for all eight sizes, Rust seal to TypeScript `openArtifact`, TypeScript `sealArtifact` to Rust open, header helpers both ways, error name/message parity across 19 malformed/tampered/wrong-context cases, random-prefix structure, the chunking matrix, and header/segment boundary splits.
 - Fixed vectors, full hex for 0/1, and all SHA-256 values match the table below.
 - Remaining production boundary: asynchronous `keyFor` resolution and `ContentKeyRing`, PostgreSQL key storage and Prisma/RLS, all artifact stores and rewrite/migration, `AbortSignal` plumbing, N-API or Wasm packaging, `$sealed` JSON, and a caller-inclusive benchmark. There is no performance claim and no production import.
-- Known divergences: invalid UTF-8 key ids (Node lossy, Rust malformed), the proof-only checked counter-limit error, and whole-segment splicing within the same space/file id/key/prefix (accepted by design; cross-file splicing fails because the file id is in the AAD).
+- Known limits and differences: invalid UTF-8 key ids (Node lossy, Rust malformed); the seal-side counter limit is a plain `Error`, the opener counter limit reports authentication like TypeScript; and whole-segment splicing within the same space/file id/key/prefix is accepted by design (cross-file splicing fails because the file id is in the AAD).
 
 ## Format
 
@@ -46,12 +46,12 @@ Segment:
 - Open yields authenticated full segments immediately; the final segment is authenticated at EOF. Callers must stage/discard because earlier plaintext can be emitted before a truncated final is detected.
 - Segments are independently authenticated. Whole-segment splicing between files with different file ids fails because the file id is in the AAD; splicing whole valid segments within one space/file id/key/prefix is accepted by design, because the format has no whole-stream MAC.
 - Neither side accepts `AbortSignal`; cancellation is by stopping iteration.
-- Counter overflow above `u32::MAX` must be a checked error, not a wrap. The proof uses `Encrypted artifact is too long`; TypeScript has no equivalent and would hit a Node range error only beyond any real file.
+- Counter overflow above `u32::MAX` must be a checked error, not a wrap. The sealer rejects a stream that would need more than `u32::MAX` segments with plain `Error("Encrypted artifact is too long")`, because sealing has no decryption failure to report. The opener accepts counter `0xFFFFFFFF` and reports the next counter as `ContentDecryptionError("Encrypted artifact failed authentication")`, matching TypeScript's caught range error. No real file approaches this limit.
 - Use a growing buffer, not quadratic repeated concatenation, for tiny chunks.
 
 ## Errors
 
-All decryption failures are `ContentDecryptionError`:
+All artifact decryption failures, including opener counter exhaustion, are `ContentDecryptionError`:
 
 - `Encrypted artifact header is malformed`
   - EOF before a header completes.
@@ -61,11 +61,11 @@ All decryption failures are `ContentDecryptionError`:
   - Final segment has fewer than 16 bytes.
   - At EOF a full 65,552-byte segment remains.
 - `Encrypted artifact failed authentication`
-  - GCM failure, wrong space/file/key, tampered prefix/ciphertext/tag, reordered/dropped/duplicated segments, cross-file splicing, final-flag mismatch.
+  - GCM failure, wrong space/file/key, tampered prefix/ciphertext/tag, reordered/dropped/duplicated segments, cross-file splicing, final-flag mismatch, or opener counter exhaustion past `0xFFFFFFFF`.
 - `Encrypted artifact names another key`
   - `keyFor` returns a key with a different id.
 
-Seal-side overlong key id is plain `Error`, not `ContentDecryptionError`.
+Seal-side overlong key id and seal-side counter exhaustion are plain `Error`, not `ContentDecryptionError`.
 
 ## Rust boundary
 

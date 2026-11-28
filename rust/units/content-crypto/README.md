@@ -126,10 +126,12 @@ no caller-level benchmark and no production bridge in this unit.
   two files with different file ids fails authentication; splicing whole valid
   segments within the same space, file id, key, and prefix is accepted by design,
   because the format does not add a whole-stream MAC.
-- Segment counters are checked: a stream that would need more than `u32::MAX`
-  segments returns `Encrypted artifact is too long` instead of wrapping. That limit
-  is proof-only and has no TypeScript equivalent; Node would raise a range error far
-  beyond any real file.
+- Segment counters are checked without wrapping. The sealer returns plain
+  `Error("Encrypted artifact is too long")` for a stream beyond `u32::MAX` segments.
+  The opener accepts counter `0xFFFFFFFF` and reports the next counter as
+  `ContentDecryptionError("Encrypted artifact failed authentication")`, matching
+  TypeScript's caught range error. This is proof-only; no real file approaches the
+  limit.
 - Asynchronous `keyFor` lookup, the key ring, artifact stores, `AbortSignal`
   cancellation, N-API/Wasm packaging, and `$sealed` JSON are not part of this crate.
   There is no caller-level benchmark or performance claim.
