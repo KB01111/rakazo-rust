@@ -3,7 +3,8 @@
 Standalone Rust service owning `GET`/`HEAD` `/health` and `/ready`, the public
 `GET`/`HEAD` `/api/v1/integration-claims` route, and the guarded
 `POST /rpc/capabilities/sourcePresets` route for the Rakazo Rust migration. It is a proof crate:
-no production Compose, Caddy, deploy gate, health check, or edge routing points at it.
+production Compose, Caddy, deploy gates, health checks, and production edge routing do not point at
+it; only the disposable topology routes the exact presets POST to it.
 
 ## Endpoints
 
@@ -15,6 +16,7 @@ no production Compose, Caddy, deploy gate, health check, or edge routing points 
 | `HEAD /ready` | same status and headers, no body |
 | `GET /api/v1/integration-claims` | approved claims, see below |
 | `POST /rpc/capabilities/sourcePresets` | authenticated MCP source presets |
+| `POST /rpc/capabilities/sourcePresets/` | same, matching oRPC's trailing-slash form |
 | anything else | `404` |
 
 Readiness, with JSON field order `ok`, `degraded`, `database`:
@@ -46,11 +48,12 @@ service asks `GET {base}/internal/health` for the `degraded` flag and sends no f
 values stop startup. Errors never include the database URL, sidecar token, or a password.
 
 `RAKAZO_AUTH_SIDECAR_TOKEN` enables `POST /rpc/capabilities/sourcePresets`; without it the route is
-not mounted and answers `404`. The token must be at least 32 characters. The route forwards only
-`cookie`, `authorization`, `origin`, `x-rakazo-space-id`, and `x-rakazo-client-build` to
-`POST {base}/internal/auth/session` with the dedicated sidecar token, and never parses a cookie or
-bearer. `WEB_ORIGIN` is the CORS origin and `MAX_UPLOAD_SIZE_MB` is the same Node upload setting
-used to derive the signed-in RPC body limit.
+not mounted and answers `404`. The token must be at least 32 characters. The disposable topology
+sets it for both the Node API (which mounts the sidecar) and this service; production Compose does
+not. The route forwards only `cookie`, `authorization`, `origin`, `x-rakazo-space-id`, and
+`x-rakazo-client-build` to `POST {base}/internal/auth/session` with the dedicated sidecar token, and
+never parses a cookie or bearer. `WEB_ORIGIN` is the CORS origin and `MAX_UPLOAD_SIZE_MB` is the same
+Node upload setting used to derive the signed-in RPC body limit.
 
 Constants: database probe budget `1500ms` (`SET LOCAL statement_timeout = 1500` plus a transaction
 deadline), degraded budget `500ms`.
@@ -101,7 +104,11 @@ real `capabilities.sourcePresets` envelope and pins the 401, 403, 413, 426, 500,
 
 - `degraded` is owned by Node, so this service's readiness depends on Node and cannot represent
   per-replica state.
-- No edge route, Caddy handler, Compose service, updater entry, or deploy gate exists for this
-  binary in Phase 0.
-- Unknown paths return an empty `404`; Node's Hono app may describe its own `404`. The edge keeps
-  every non-exact request on Node.
+- No production Caddy handler, Compose service, updater entry, or deploy gate exists for this
+  binary. The disposable topology routes only exact raw `GET`/`HEAD` `/health`, `/ready`,
+  `/api/v1/integration-claims`, and exact `POST /rpc/capabilities/sourcePresets`; every other method,
+  path, query, trailing slash, or encoded target stays on Node.
+- The Rust presets reply exposes only `x-rakazo-build`, while Node's global CORS middleware also
+  exposes `x-voice-id`. The body, origin, credentials, and build header match.
+- Unknown Rust paths return an empty `404`; Node's Hono app may describe its own `404`. The edge
+  keeps every non-exact request on Node.

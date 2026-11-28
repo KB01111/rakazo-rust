@@ -5,6 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use http::{HeaderValue, Request, StatusCode};
+use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use support::{Edge, TestClient, Upstream, body_empty, body_full, response, wait_until};
 
@@ -21,6 +22,7 @@ health = "{health_url}"
 "GET /ready" = {{ mode = "on", upstream = "health" }}
 "HEAD /ready" = {{ mode = "on", upstream = "health" }}
 "GET /api/v1/integration-claims" = {{ mode = "on", upstream = "health" }}
+"POST /rpc/capabilities/sourcePresets" = {{ mode = "on", upstream = "health" }}
 "#,
     )
 }
@@ -204,6 +206,151 @@ async fn exact_integration_claims_uses_the_health_upstream_and_variants_stay_on_
             .map(|(_, path)| path.to_string())
             .collect::<Vec<_>>()
     );
+
+    edge.stop().await;
+    node.stop().await;
+    health.stop().await;
+}
+
+#[tokio::test]
+async fn exact_source_presets_post_preserves_method_target_headers_and_body() {
+    let node = Upstream::start(|request: Request<Incoming>, _peer| async move {
+        let target = request
+            .uri()
+            .path_and_query()
+            .map(|value| value.as_str().to_string())
+            .unwrap_or_default();
+        let mut response = response(StatusCode::OK, body_full(Bytes::from(target)));
+        response
+            .headers_mut()
+            .insert("x-upstream", HeaderValue::from_static("node"));
+        response
+    })
+    .await;
+    let health = Upstream::start(|request: Request<Incoming>, _peer| async move {
+        let bytes = request
+            .into_body()
+            .collect()
+            .await
+            .map(|collected| collected.to_bytes())
+            .unwrap_or_default();
+        let mut response = response(StatusCode::OK, body_full(bytes));
+        response
+            .headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        response
+            .headers_mut()
+            .insert("x-upstream", HeaderValue::from_static("health"));
+        response
+    })
+    .await;
+    let edge = Edge::start_routed(&node.url(), &routes(&health.url())).await;
+    let client = TestClient::new();
+    let path = "/rpc/capabilities/sourcePresets";
+    let body = Bytes::from_static(br#"{"json":{"nested":true}}"#);
+
+    let result = client
+        .send(
+            edge.addr,
+            "POST",
+            path,
+            &[
+                ("content-type", "application/json"),
+                ("cookie", "session_token=opaque; preference=compact"),
+                ("authorization", "Bearer opaque-token"),
+                ("origin", "http://127.0.0.1:3199"),
+                ("x-rakazo-space-id", "space-1"),
+                ("x-rakazo-client-build", "web/1"),
+                ("x-custom", "first"),
+                ("x-custom", "second"),
+            ],
+            body_full(body.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.status, StatusCode::OK);
+    assert_eq!(result.header("x-upstream"), Some("health"));
+    assert_eq!(result.header("content-type"), Some("application/json"));
+    assert_eq!(result.body, body);
+    assert!(
+        node.records().is_empty(),
+        "the exact target must not reach Node"
+    );
+
+    let record = health.last().unwrap();
+    assert_eq!(record.method, "POST");
+    assert_eq!(
+        record.uri.path_and_query().map(|value| value.as_str()),
+        Some(path)
+    );
+    assert_eq!(record.header("content-type"), Some("application/json"));
+    assert_eq!(
+        record.header("cookie"),
+        Some("session_token=opaque; preference=compact")
+    );
+    assert_eq!(record.header("authorization"), Some("Bearer opaque-token"));
+    assert_eq!(record.header("origin"), Some("http://127.0.0.1:3199"));
+    assert_eq!(record.header("x-rakazo-space-id"), Some("space-1"));
+    assert_eq!(record.header("x-rakazo-client-build"), Some("web/1"));
+    assert_eq!(record.header_values("x-custom"), ["first", "second"]);
+
+    // Node serves oRPC's trailing-slash form and other methods itself; the edge owns only the
+    // exact raw POST target, so every variant stays on Node with its method and raw target intact.
+    let fallbacks = [
+        ("GET", path),
+        ("OPTIONS", path),
+        ("PUT", path),
+        ("PATCH", path),
+        ("DELETE", path),
+        ("POST", "/rpc/capabilities/sourcePresets/"),
+        ("POST", "/RPC/capabilities/sourcePresets"),
+        ("POST", "/rpc/capabilities/source%50resets"),
+        ("POST", "/rpc/capabilities/sourcePresets?x=1"),
+        ("POST", "/rpc/capabilities/sourcePresets?"),
+        ("POST", "/rpc/capabilities/sourcePreset"),
+    ];
+    for (method, variant) in fallbacks {
+        let result = client
+            .send(edge.addr, method, variant, &[], body_empty())
+            .await
+            .unwrap();
+        assert_eq!(result.status, StatusCode::OK, "{method} {variant}");
+        assert_eq!(
+            result.header("x-upstream"),
+            Some("node"),
+            "{method} {variant}"
+        );
+        assert_eq!(result.body, Bytes::from(variant), "{method} {variant}");
+    }
+    let head = client
+        .send(edge.addr, "HEAD", path, &[], body_empty())
+        .await
+        .unwrap();
+    assert_eq!(head.status, StatusCode::OK);
+    assert_eq!(head.header("x-upstream"), Some("node"));
+    assert!(head.body.is_empty());
+
+    assert_eq!(node.records().len(), fallbacks.len() + 1);
+    let seen_targets = node
+        .records()
+        .iter()
+        .map(|record| {
+            record
+                .uri
+                .path_and_query()
+                .map(|value| value.as_str().to_string())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        seen_targets,
+        fallbacks
+            .iter()
+            .map(|(_, variant)| variant.to_string())
+            .chain([path.to_string()])
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(health.records().len(), 1);
 
     edge.stop().await;
     node.stop().await;

@@ -1,6 +1,7 @@
 # Topology-only edge routes. The Node API stays the default upstream; only the exact raw targets
 # below leave it. A query string, another method, a trailing slash, an encoded path, or
-# /internal/* never matches and stays on Node.
+# /internal/* never matches and stays on Node. The presets route is owned only as an exact POST;
+# Node serves its trailing-slash form itself.
 
 [upstreams]
 node = "http://api:3100"
@@ -10,3 +11,4 @@ health = "http://api-health:3110"
 "GET /health" = { mode = "on", upstream = "health" }
 "GET /ready" = { mode = "on", upstream = "health" }
 "GET /api/v1/integration-claims" = { mode = "on", upstream = "health" }
+"POST /rpc/capabilities/sourcePresets" = { mode = "on", upstream = "health" }

@@ -64,7 +64,7 @@
       }
     },
     "compose": {
-      "runner": "pnpm test:edge-topology (full build)",
+      "runner": "pnpm test:edge-topology --skip-build (app, edge, and api-health images rebuilt)",
       "edge": "http://edge:3100",
       "steps": {
         "health": {
@@ -107,6 +107,35 @@
             "rakazo_last_sign_in"
           ],
           "httpOnly": true
+        },
+        "presets": {
+          "edge": 200,
+          "directNode": 200,
+          "bodyByteEqual": true,
+          "entries": [
+            "github",
+            "linear",
+            "notion",
+            "executor"
+          ],
+          "contentType": "application/json",
+          "cacheControl": "no-store",
+          "cors": true,
+          "buildHeader": true,
+          "renewalCookies": [],
+          "anonymous": 401,
+          "untrustedOrigin": 403,
+          "fallbacksStayedOnNode": [
+            "GET /rpc/capabilities/sourcePresets",
+            "OPTIONS /rpc/capabilities/sourcePresets",
+            "PUT /rpc/capabilities/sourcePresets",
+            "POST /rpc/capabilities/sourcePresets/",
+            "POST /rpc/capabilities/sourcePresets?x=1",
+            "POST /RPC/capabilities/sourcePresets",
+            "POST /rpc/capabilities/source%50resets"
+          ],
+          "sidecarOutage": "unit tests cover 503 + Retry-After; this proof never stops Node",
+          "routedToRustBy": "the presets body plus access-control-expose-headers x-rakazo-build (Node also exposes x-voice-id)"
         },
         "rpc": {
           "procedure": "me",

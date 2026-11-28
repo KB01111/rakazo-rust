@@ -1,6 +1,7 @@
 // Shared helpers for the production-shaped Compose topology gates. The gates use a disposable
 // project name and clean up the stack, its volumes, and any managed computers it provisioned.
 import { spawnSync } from "node:child_process";
+import { get } from "node:http";
 import { createServer } from "node:net";
 import path from "node:path";
 import { computerNetworkNameFor } from "@rakazo/sandbox-supervisor/computer-spec";
@@ -24,15 +25,43 @@ export function docker(args: string[]) {
   return command("docker", args, process.env, true);
 }
 
+/**
+ * The deployment-details route refuses browser-shaped requests, and Node's `fetch` sends
+ * `sec-fetch-mode: cors`. Use the plain HTTP client so this readiness poll is not mistaken for a
+ * browser request.
+ */
+function internalHealth(baseUrl: string): Promise<{ ok: boolean; body: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const request = get(`${baseUrl}/internal/health`, { agent: false }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("end", () => {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<
+            string,
+            unknown
+          >;
+          const status = response.statusCode ?? 0;
+          resolve({ ok: status >= 200 && status < 300, body });
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+      response.on("error", reject);
+    });
+    request.on("error", reject);
+    request.setTimeout(5_000, () => request.destroy(new Error("internal health timed out")));
+  });
+}
+
 export async function waitForApiHealth(baseUrl: string, timeoutMs: number) {
   const started = Date.now();
   let last = "";
   while (Date.now() - started < timeoutMs) {
     try {
-      const response = await fetch(`${baseUrl}/internal/health`);
-      const body = (await response.json()) as Record<string, unknown>;
+      const { ok, body } = await internalHealth(baseUrl);
       if (
-        response.ok &&
+        ok &&
         body.jobs === "graphile" &&
         body.runtime === "scripted" &&
         body.sandbox === "docker"

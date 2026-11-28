@@ -1,9 +1,10 @@
 //! Environment and route-table configuration for the edge.
 //!
 //! The edge proxies to the Node API by default. The topology phase adds named upstreams and `on`
-//! routes only for exact raw `GET`/`HEAD` targets: `/health`, `/ready`, and
-//! `/api/v1/integration-claims`. `shadow` and `canary` still parse but refuse to start, so a later
-//! switch remains a configuration change.
+//! routes only for exact raw targets: `GET`/`HEAD` `/health`, `/ready`, and
+//! `/api/v1/integration-claims`, plus the authenticated `POST /rpc/capabilities/sourcePresets`.
+//! `shadow` and `canary` still parse but refuse to start, so a later switch remains a
+//! configuration change.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -20,8 +21,16 @@ use crate::upstream::Upstream;
 /// The public integration-claims route the Rust service owns exactly.
 pub const INTEGRATION_CLAIMS_PATH: &str = "/api/v1/integration-claims";
 
+/// The authenticated source-presets route the Rust service owns exactly.
+pub const SOURCE_PRESETS_PATH: &str = "/rpc/capabilities/sourcePresets";
+
 /// The only paths an `on` route may select.
-const ON_PATHS: [&str; 3] = ["/health", "/ready", INTEGRATION_CLAIMS_PATH];
+const ON_PATHS: [&str; 4] = [
+    "/health",
+    "/ready",
+    INTEGRATION_CLAIMS_PATH,
+    SOURCE_PRESETS_PATH,
+];
 
 pub const LISTEN_ENV: &str = "RAKAZO_EDGE_LISTEN";
 pub const UPSTREAM_ENV: &str = "RAKAZO_EDGE_UPSTREAM";
@@ -76,7 +85,7 @@ impl Routes {
     }
 
     /// The upstream for an exact raw method and path-and-query target. A query string, an encoded
-    /// or normalized path, or any method other than `GET`/`HEAD` does not match. `HEAD` falls back
+    /// or normalized path, or any method the route does not name does not match. `HEAD` falls back
     /// to the `GET` route when no `HEAD` route is defined.
     pub fn upstream(&self, method: &str, raw_target: &str) -> Option<&Upstream> {
         let find = |method: &str| {
@@ -313,13 +322,18 @@ fn validate_on_route(
     let reason = if wildcard {
         Some("on does not accept a wildcard")
     } else {
-        match method {
-            Some("GET" | "HEAD") if ON_PATHS.contains(&path) => None,
-            Some("GET" | "HEAD") => Some(
-                "on is limited to the exact paths /health, /ready and /api/v1/integration-claims",
+        match (method, path) {
+            (Some("GET" | "HEAD"), SOURCE_PRESETS_PATH) => {
+                Some("the source-presets route is owned only for POST")
+            }
+            (Some("POST"), SOURCE_PRESETS_PATH) => None,
+            (Some("GET" | "HEAD"), path) if ON_PATHS.contains(&path) => None,
+            (Some("POST"), _) => Some("POST is owned only for /rpc/capabilities/sourcePresets"),
+            (Some("GET" | "HEAD"), _) => Some(
+                "on is limited to the exact paths /health, /ready, /api/v1/integration-claims and POST /rpc/capabilities/sourcePresets",
             ),
-            Some(_) => Some("on accepts only GET and HEAD"),
-            None => Some("on requires an explicit GET or HEAD method"),
+            (Some(_), _) => Some("on accepts only GET, HEAD, and the exact presets POST"),
+            (None, _) => Some("on requires an explicit method"),
         }
     };
     match reason {
@@ -767,6 +781,51 @@ health = "http://api-health:3110"
     }
 
     #[test]
+    fn source_presets_accepts_only_the_exact_post_target() {
+        let routes = parse_with_health(
+            r#"
+"POST /rpc/capabilities/sourcePresets" = { mode = "on", upstream = "health" }
+"#,
+        )
+        .unwrap();
+        assert_eq!(routes.entries().len(), 1);
+        assert_eq!(
+            routes
+                .upstream("POST", "/rpc/capabilities/sourcePresets")
+                .unwrap()
+                .authority(),
+            "api-health:3110"
+        );
+        for (method, path) in [
+            ("GET", "/rpc/capabilities/sourcePresets"),
+            ("HEAD", "/rpc/capabilities/sourcePresets"),
+            ("OPTIONS", "/rpc/capabilities/sourcePresets"),
+            ("PUT", "/rpc/capabilities/sourcePresets"),
+            ("PATCH", "/rpc/capabilities/sourcePresets"),
+            ("DELETE", "/rpc/capabilities/sourcePresets"),
+            ("POST", "/rpc/capabilities/sourcePresets/"),
+            ("POST", "/rpc/capabilities/sourcePresets?"),
+            ("POST", "/rpc/capabilities/sourcePresets?x=1"),
+            ("POST", "/RPC/capabilities/sourcePresets"),
+            ("POST", "/rpc/CAPABILITIES/sourcePresets"),
+            ("POST", "/rpc/capabilities/SOURCEPRESETS"),
+            ("POST", "/rpc/capabilities/source%50resets"),
+            ("POST", "/rpc/%63apabilities/sourcePresets"),
+            ("POST", "/rpc/capabilities/sourcePreset%73"),
+            ("POST", "/rpc/capabilities/sourcePresets%2F"),
+            ("POST", "/rpc/capabilities/sourcePreset"),
+            ("POST", "/rpc/capabilities/sourcePresets/extra"),
+            ("POST", "//rpc/capabilities/sourcePresets"),
+            ("POST", "/rpc/capabilities/../capabilities/sourcePresets"),
+        ] {
+            assert!(
+                routes.upstream(method, path).is_none(),
+                "{method} {path} must stay on Node"
+            );
+        }
+    }
+
+    #[test]
     fn integration_claims_matches_only_the_exact_raw_target() {
         let routes = parse_with_health(
             r#"
@@ -896,6 +955,20 @@ head = "http://api-head:3111"
             "GET /api/v1/integration-claims/*",
             "GET /api/v1/*",
             "/api/v1/integration-claims",
+            "GET /rpc/capabilities/sourcePresets",
+            "HEAD /rpc/capabilities/sourcePresets",
+            "OPTIONS /rpc/capabilities/sourcePresets",
+            "POST /health",
+            "POST /ready",
+            "POST /api/v1/integration-claims",
+            "POST /rpc/capabilities/sourcePresets/",
+            "POST /RPC/capabilities/sourcePresets",
+            "POST /rpc/capabilities/source%50resets",
+            "POST /rpc/capabilities/sourcePresets/*",
+            "POST /rpc/capabilities/*",
+            "POST /rpc/capabilities/sourcePreset",
+            "POST /rpc/me",
+            "/rpc/capabilities/sourcePresets",
         ] {
             let text = format!(
                 "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"{key}\" = {{ mode = \"on\", upstream = \"health\" }}\n"

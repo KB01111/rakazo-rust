@@ -7,6 +7,7 @@
 // token.
 import { createHash, randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
+import { cookieNames, proveSourcePresets, setCookiesOf } from "./topology-presets.mjs";
 
 const EDGE = (process.env.EDGE_BASE_URL ?? "http://edge:3100").replace(/\/+$/, "");
 const API = (process.env.API_BASE_URL ?? "http://api:3100").replace(/\/+$/, "");
@@ -25,11 +26,9 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (condition, message) => {
   if (!condition) throw new Error(message);
 };
-const cookieNames = (list) => list.map((value) => value.split("=")[0]);
 
 function rememberCookies(response) {
-  const list =
-    typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
+  const list = setCookiesOf(response);
   for (const raw of list) {
     const [pair, ...attributes] = raw.split(";");
     const equals = pair.indexOf("=");
@@ -304,6 +303,28 @@ function pingPong(socket, payload, timeoutMs = 3_000) {
     }, timeoutMs);
     socket.on("data", onData);
     socket.write(frame);
+  });
+}
+
+function httpGet(url) {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      url,
+      { method: "GET", agent: false, headers: { accept: "application/json" } },
+      (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () =>
+          resolve({
+            status: response.statusCode,
+            body: Buffer.concat(chunks).toString("utf8"),
+          }),
+        );
+      },
+    );
+    request.on("error", reject);
+    request.setTimeout(5_000, () => request.destroy(new Error(`GET ${url} timed out`)));
+    request.end();
   });
 }
 
@@ -589,6 +610,19 @@ async function main() {
     httpOnly: true,
   };
 
+  // 1b. The exact authenticated presets target is Rust; Node still decides the session and keeps
+  // every other form of the request.
+  mark("presets");
+  report.steps.presets = await proveSourcePresets({
+    api: API,
+    edge: EDGE,
+    origin: ORIGIN,
+    cookieHeader,
+    cookies,
+    assert,
+    rememberCookies,
+  });
+
   // 2. One RPC through the edge with the cookie from step 1.
   mark("rpc");
   const me = await rpc("me");
@@ -823,8 +857,15 @@ async function main() {
     encodedInternal.status === 404,
     `edge /%69nternal/health answered ${encodedInternal.status}, expected 404`,
   );
-  const direct = await fetch(`${API}/internal/health`);
-  const directBody = await direct.json().catch(() => undefined);
+  // Node's `fetch` sends `sec-fetch-mode: cors`, which the intentional private-peer guard refuses.
+  // Use the plain HTTP client so this is not mistaken for a browser request.
+  const direct = await httpGet(`${API}/internal/health`);
+  let directBody;
+  try {
+    directBody = JSON.parse(direct.body);
+  } catch {
+    directBody = undefined;
+  }
   assert(
     direct.status === 200 && directBody?.ok === true,
     `direct /internal/health answered ${direct.status}`,

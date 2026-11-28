@@ -130,6 +130,8 @@ services:
       DATABASE_URL: postgres://rakazo_app:topology-only-runtime-password@postgres:5432/rakazo
       DATA_DIR: /data
       BETTER_AUTH_SECRET: topology-only-auth-secret-at-least-32-characters
+      # Topology only: mounts Node's guarded session sidecar and enables the Rust presets verifier.
+      RAKAZO_AUTH_SIDECAR_TOKEN: topology-only-auth-sidecar-token-at-least-32-characters
       SCREEN_PROXY_SECRET: topology-only-screen-proxy-secret-at-least-32-characters
       BETTER_AUTH_URL: http://127.0.0.1:${TOPOLOGY_API_PORT:-3199}
       WEB_ORIGIN: http://127.0.0.1:${TOPOLOGY_API_PORT:-3199}
@@ -194,9 +196,10 @@ services:
       timeout: 5s
       retries: 45
 
-  # The Rust service owns only exact GET/HEAD /health, /ready, and /api/v1/integration-claims. It
-  # has no published port; the edge reaches it on the Compose network. Its readiness asks Node for
-  # `degraded`.
+  # The Rust service owns exact GET/HEAD /health, /ready, and /api/v1/integration-claims, plus the
+  # authenticated POST /rpc/capabilities/sourcePresets when Node's sidecar token is set. It has no
+  # published port; the edge reaches it on the Compose network. Its readiness asks Node for
+  # `degraded`, and it starts only after Node's API is healthy so the sidecar and web build exist.
   api-health:
     image: ${TOPOLOGY_API_HEALTH_IMAGE:-rakazo/api-health:topology}
     environment:
@@ -204,6 +207,9 @@ services:
       DATABASE_URL: postgres://rakazo_app:topology-only-runtime-password@postgres:5432/rakazo
       RAKAZO_API_INTERNAL_URL: http://api:3100
       RAKAZO_API_DB_POOL_MAX: "2"
+      RAKAZO_AUTH_SIDECAR_TOKEN: topology-only-auth-sidecar-token-at-least-32-characters
+      # The same trusted origin Node uses, so the Rust route's CORS reply matches.
+      WEB_ORIGIN: http://127.0.0.1:${TOPOLOGY_API_PORT:-3199}
     read_only: true
     cap_drop:
       - ALL
