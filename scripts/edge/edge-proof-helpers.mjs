@@ -1,7 +1,8 @@
 // Transport helpers shared by the edge proofs. They keep the topology and Caddy-fronted gates on
-// one implementation of the raw upgrade, SSE pump, SSE queue, ZIP signature, and cookie jar.
+// one implementation of the raw upgrade, SSE pump, SSE queue, ZIP reader, and cookie jar.
 import { createHash, randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
+import { inflateRawSync } from "node:zlib";
 import { setCookiesOf } from "./topology-presets.mjs";
 
 export const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -271,4 +272,56 @@ export function zipEntryCount(bytes) {
   const eocd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   if (eocd < 0 || eocd + 22 > bytes.length) return 0;
   return bytes.readUInt16LE(eocd + 10);
+}
+
+/**
+ * Reads every entry of a small archive from its central directory, keeping the entry name, CRC32,
+ * stored sizes, and uncompressed bytes. The account export uses stored or deflated entries; a data
+ * descriptor after the payload does not matter because the central directory supplies the sizes.
+ */
+export function readZipEntries(bytes) {
+  const eocd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (eocd < 0 || eocd + 22 > bytes.length) throw new Error("zip has no central directory");
+  const count = bytes.readUInt16LE(eocd + 10);
+  const directorySize = bytes.readUInt32LE(eocd + 12);
+  const directoryOffset = bytes.readUInt32LE(eocd + 16);
+  if (count === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
+    throw new Error("zip64 archives are not supported");
+  }
+  const entries = [];
+  let offset = directoryOffset;
+  for (let index = 0; index < count; index += 1) {
+    if (offset + 46 > bytes.length || bytes.readUInt32LE(offset) !== 0x02014b50) {
+      throw new Error(`zip central directory entry ${index} is malformed`);
+    }
+    const method = bytes.readUInt16LE(offset + 10);
+    const crc32 = bytes.readUInt32LE(offset + 16);
+    const compressedSize = bytes.readUInt32LE(offset + 20);
+    const uncompressedSize = bytes.readUInt32LE(offset + 24);
+    const nameLength = bytes.readUInt16LE(offset + 28);
+    const extraLength = bytes.readUInt16LE(offset + 30);
+    const commentLength = bytes.readUInt16LE(offset + 32);
+    const localOffset = bytes.readUInt32LE(offset + 42);
+    if (localOffset + 30 > bytes.length || bytes.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new Error(`zip local header for entry ${index} is malformed`);
+    }
+    const name = bytes.subarray(offset + 46, offset + 46 + nameLength).toString("utf8");
+    const localNameLength = bytes.readUInt16LE(localOffset + 26);
+    const localExtraLength = bytes.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    const stored = bytes.subarray(dataStart, dataStart + compressedSize);
+    if (stored.length !== compressedSize) throw new Error(`zip entry ${index} is truncated`);
+    let body;
+    if (method === 0) body = Buffer.from(stored);
+    else if (method === 8) body = inflateRawSync(stored);
+    else throw new Error(`zip entry ${index} uses unsupported compression method ${method}`);
+    if (body.length !== uncompressedSize) {
+      throw new Error(
+        `zip entry ${index} inflated to ${body.length} bytes, expected ${uncompressedSize}`,
+      );
+    }
+    entries.push({ name, method, crc32, compressedSize, uncompressedSize, body });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
 }

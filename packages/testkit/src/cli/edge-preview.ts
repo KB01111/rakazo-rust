@@ -33,8 +33,33 @@ interface ProofReport {
     health?: { ownedBy?: string };
     claims?: { ownedBy?: string };
     presets?: { ownership?: string };
-    rateLimit?: { blocked?: number };
+    rpc?: {
+      emailMatches?: boolean;
+      userIdPresent?: boolean;
+      spaceIdPresent?: boolean;
+    };
+    rateLimit?: {
+      attempts?: number;
+      spoofedForwardedFor?: number;
+      statuses?: number[];
+      blockedOnAttempt?: number;
+      blocked?: number;
+      retryAfterHeader?: boolean;
+    };
+    export?: {
+      entries?: number;
+      entryCountsEqual?: boolean;
+      payloadsEqual?: boolean;
+      payloadEntriesCompared?: number;
+      manifestEqualIgnoringExportedAt?: boolean;
+    };
   };
+}
+
+interface EdgeAddress {
+  previous: string;
+  current: string;
+  forced: boolean;
 }
 
 const skipBuild = process.argv.includes("--skip-build");
@@ -60,6 +85,14 @@ function containerId(compose: Compose, service: string) {
 
 function imageId(container: string) {
   return docker(["inspect", container, "--format", "{{.Image}}"]).trim();
+}
+
+/** The container's address on the Compose default network. Empty when it is not attached. */
+function containerAddress(container: string, network: string): string {
+  const networks = JSON.parse(
+    docker(["inspect", container, "--format", "{{json .NetworkSettings.Networks}}"]),
+  ) as Record<string, { IPAddress?: string }>;
+  return networks[network]?.IPAddress ?? "";
 }
 
 async function waitForPreview(compose: Compose, timeoutMs: number) {
@@ -127,30 +160,150 @@ function assertAccessLogRedacted(logs: string, canaries: Record<string, string>)
 }
 
 /**
- * A genuinely different client is not blocked by the bucket the proof exhausted. This runs inside
- * the long-lived API container, so its loopback peer is a different client address from the
- * one-off proof container that Caddy saw. The spoofed X-Forwarded-For must be ignored.
+ * Two controls separate the trust failures. Both run inside the long-lived API container, so they
+ * do not consume the one-off proof container's bucket.
+ *
+ * - Eleven direct requests to the API's loopback, each with a different spoofed X-Forwarded-For and
+ *   the same synthetic email, must share the untrusted loopback bucket: ten 401 then a 429. Under a
+ *   trust-all configuration every spoof would be a new client and the eleventh would stay 401.
+ * - One failed sign-in through Caddy with a different synthetic email and the API container's own
+ *   address must stay 401 after the proof container exhausted its bucket. If the API trusted no
+ *   forwarded hop, both Caddy clients would bucket as the edge address and this would be 429.
  */
-function proveDirectClientNotBlocked(compose: Compose, origin: string) {
-  const script = [
+function proveClientIdentityControls(compose: Compose, origin: string) {
+  const directScript = [
     `const origin = ${JSON.stringify(origin)};`,
-    'fetch("http://127.0.0.1:3100/api/auth/sign-in/email", {',
+    'const email = "direct-client@rakazo.test";',
+    "const statuses = [];",
+    "const spoofs = [];",
+    "(async () => {",
+    "  for (let index = 0; index < 11; index += 1) {",
+    '    const spoof = "192.0.2." + (index + 1);',
+    "    spoofs.push(spoof);",
+    '    const response = await fetch("http://127.0.0.1:3100/api/auth/sign-in/email", {',
+    '      method: "POST",',
+    '      headers: { "content-type": "application/json", origin, "x-forwarded-for": spoof },',
+    '      body: JSON.stringify({ email, password: "definitely-not-the-password" }),',
+    "    });",
+    "    statuses.push(response.status);",
+    "    await response.arrayBuffer();",
+    "  }",
+    "  process.stdout.write(JSON.stringify({ statuses, spoofs: spoofs.length }));",
+    "  process.exit(0);",
+    "})().catch((error) => { console.error(error); process.exit(1); });",
+  ].join("\n");
+  const direct = JSON.parse(
+    compose(["exec", "-T", "api", "node", "-e", directScript], true, 120_000),
+  ) as { statuses: number[]; spoofs: number };
+  assert(
+    direct.statuses.length === 11,
+    `the direct control answered ${direct.statuses.length} times`,
+  );
+  assert(
+    direct.statuses.slice(0, 10).every((status) => status === 401),
+    `the direct control's first ten answers were ${direct.statuses.join(",")}; expected 401`,
+  );
+  assert(
+    direct.statuses[10] === 429,
+    `the direct control's eleventh answer was ${direct.statuses[10]}, expected 429; trust-all would leave it 401`,
+  );
+
+  const secondScript = [
+    `const origin = ${JSON.stringify(origin)};`,
+    'fetch("http://caddy:8080/api/auth/sign-in/email", {',
     '  method: "POST",',
-    '  headers: { "content-type": "application/json", origin, "x-forwarded-for": "198.51.100.99" },',
-    '  body: JSON.stringify({ email: "direct-client@rakazo.test", password: "definitely-not-the-password" }),',
+    '  headers: { "content-type": "application/json", origin, "x-forwarded-for": "203.0.113.77" },',
+    '  body: JSON.stringify({ email: "second-caddy-client@rakazo.test", password: "definitely-not-the-password" }),',
     "}).then(async (response) => {",
     "  const text = await response.text();",
     "  process.stdout.write(JSON.stringify({ status: response.status, text: text.slice(0, 200) }));",
-    "  process.exit(response.status === 401 ? 0 : 1);",
+    "  process.exit(0);",
     "}).catch((error) => { console.error(error); process.exit(1); });",
   ].join("\n");
-  const output = compose(["exec", "-T", "api", "node", "-e", script], true, 60_000);
-  const result = JSON.parse(output) as { status: number; text: string };
+  const second = JSON.parse(
+    compose(["exec", "-T", "api", "node", "-e", secondScript], true, 60_000),
+  ) as { status: number; text: string };
   assert(
-    result.status === 401,
-    `the direct client answered ${result.status}, expected an unblocked 401: ${result.text}`,
+    second.status === 401,
+    `a second Caddy client answered ${second.status}, expected an unblocked 401: ${second.text}`,
   );
-  return result;
+  return { direct, second };
+}
+
+let addressHolder: string | undefined;
+
+function removeAddressHolder() {
+  if (!addressHolder) return;
+  const name = addressHolder;
+  addressHolder = undefined;
+  try {
+    docker(["rm", "--force", name]);
+  } catch {
+    // A failed run may already have removed it, or it never started.
+  }
+}
+
+/**
+ * The API resolves the `caddy` and `edge` trusted-proxy hostnames once and caches them for 30
+ * seconds. Restart it after both containers exist, and after every edge recreate, so the trust list
+ * never keeps an old edge address.
+ */
+async function restartApi(compose: Compose, topologyPort: number) {
+  compose(["restart", "api"], false, 120_000);
+  await waitForApiHealth(`http://127.0.0.1:${topologyPort}`, 120_000);
+  await waitForPreview(compose, 60_000);
+}
+
+/**
+ * Recreates only the edge and returns its address before and after. Docker often reuses the old
+ * address, which would leave Caddy's dynamic refresh and the API's trust cache untested, so hold the
+ * old address with a temporary container on the same network and start the edge again.
+ */
+function recreateEdge(
+  composeForEdge: Compose,
+  compose: Compose,
+  project: string,
+  network: string,
+  holderImage: string,
+): EdgeAddress {
+  const previous = containerAddress(containerId(compose, "edge"), network);
+  assert(previous, "the edge has no address on the Compose network");
+  composeForEdge(["up", "--detach", "--no-deps", "--force-recreate", "edge"], false, 120_000);
+  let current = containerAddress(containerId(compose, "edge"), network);
+  assert(current, "the recreated edge has no address on the Compose network");
+  if (current !== previous) return { previous, current, forced: false };
+
+  const holder = `${project}-edge-address-holder`;
+  addressHolder = holder;
+  try {
+    compose(["rm", "--stop", "--force", "edge"], false, 120_000);
+    docker([
+      "run",
+      "--detach",
+      "--rm",
+      "--pull",
+      "never",
+      "--name",
+      holder,
+      "--network",
+      network,
+      "--ip",
+      previous,
+      "--entrypoint",
+      "sleep",
+      holderImage,
+      "600",
+    ]);
+    composeForEdge(["up", "--detach", "--no-deps", "--force-recreate", "edge"], false, 120_000);
+    current = containerAddress(containerId(compose, "edge"), network);
+    assert(
+      current && current !== previous,
+      `the edge kept its address ${previous} even with that address held`,
+    );
+  } finally {
+    removeAddressHolder();
+  }
+  return { previous, current, forced: true };
 }
 
 async function main() {
@@ -200,14 +353,21 @@ async function main() {
     ]);
     await waitForApiHealth(`http://127.0.0.1:${topologyPort}`, 120_000);
     await waitForPreview(compose, 60_000);
+    // The API started before Caddy and the edge, so its first hostname lookup can fail and cache
+    // that failure. Restart it once both trusted-proxy hostnames resolve.
+    await restartApi(compose, topologyPort);
     seedIntegrationClaims(compose);
 
+    const network = `${project}_default`;
+    const holderImage = env.TOPOLOGY_APP_IMAGE ?? "rakazo/app:topology";
     const before = {
       caddy: containerId(compose, "caddy"),
       edge: containerId(compose, "edge"),
+      edgeAddress: containerAddress(containerId(compose, "edge"), network),
     };
     assert(before.caddy, "the Caddy container is not running");
     assert(before.edge, "the edge container is not running");
+    assert(before.edgeAddress, "the edge has no address on the Compose network");
     const edgeImage = imageId(before.edge);
 
     // 1. Live routes: every Rust-owned target and every Node fallback through Caddy.
@@ -221,26 +381,42 @@ async function main() {
     assert(onReport.steps.claims?.ownedBy === "rust", "claims did not come from Rust");
     assert(onReport.steps.presets?.ownership === "rust", "presets did not come from Rust");
     assert(onReport.steps.rateLimit?.blocked === 429, "the rate limiter did not answer 429");
+    assert(
+      onReport.steps.rpc?.emailMatches === true &&
+        onReport.steps.rpc?.userIdPresent === true &&
+        onReport.steps.rpc?.spaceIdPresent === true,
+      "the RPC identity checks did not pass",
+    );
+    assert(
+      onReport.steps.export?.entryCountsEqual === true && onReport.steps.export?.payloadsEqual,
+      "the Caddy archive did not match the direct Node archive",
+    );
     assertAccessLogRedacted(
       compose(["logs", "--no-color", "caddy"], true),
       onReport.canaries ?? {},
     );
-    const directClient = proveDirectClientNotBlocked(compose, origin);
+    const controls = proveClientIdentityControls(compose, origin);
 
     // 2. One-config rollback: recreate only the edge with every route off. Caddy and the images
     // stay exactly as they were; the switch is one mounted file and one environment variable.
-    offCompose(["up", "--detach", "--no-deps", "--force-recreate", "edge"], false, 120_000);
-    await waitForPreview(compose, 60_000);
+    const rollbackAddress = recreateEdge(offCompose, compose, project, network, holderImage);
+    await restartApi(compose, topologyPort);
     const rolledBack = {
       caddy: containerId(compose, "caddy"),
       edge: containerId(compose, "edge"),
+      edgeAddress: containerAddress(containerId(compose, "edge"), network),
     };
     assert(
       rolledBack.caddy === before.caddy,
       "the rollback restarted Caddy; the switch must need only the edge",
     );
     assert(rolledBack.edge !== before.edge, "the rollback did not recreate the edge");
-    assert(imageId(rolledBack.edge) === edgeImage, "the rollback changed the edge image");
+    const rollbackImageUnchanged = imageId(rolledBack.edge) === edgeImage;
+    assert(rollbackImageUnchanged, "the rollback changed the edge image");
+    assert(
+      rolledBack.edgeAddress !== before.edgeAddress,
+      "the rollback kept the edge address; Caddy's dynamic refresh was not exercised",
+    );
 
     clearRateLimits(compose);
     const rollbackReport = runProof(compose, {
@@ -257,11 +433,20 @@ async function main() {
     );
 
     // 3. Restore the live routes and prove the Rust markers are back.
-    compose(["up", "--detach", "--no-deps", "--force-recreate", "edge"], false, 120_000);
-    await waitForPreview(compose, 60_000);
-    const restored = containerId(compose, "edge");
-    assert(restored !== rolledBack.edge, "the restore did not recreate the edge");
-    assert(imageId(restored) === edgeImage, "the restore changed the edge image");
+    const restoreAddress = recreateEdge(compose, compose, project, network, holderImage);
+    await restartApi(compose, topologyPort);
+    const restored = {
+      caddy: containerId(compose, "caddy"),
+      edge: containerId(compose, "edge"),
+      edgeAddress: containerAddress(containerId(compose, "edge"), network),
+    };
+    assert(restored.edge !== rolledBack.edge, "the restore did not recreate the edge");
+    const restoreImageUnchanged = imageId(restored.edge) === edgeImage;
+    assert(restoreImageUnchanged, "the restore changed the edge image");
+    assert(
+      restored.edgeAddress !== rolledBack.edgeAddress,
+      "the restore kept the edge address; Caddy's dynamic refresh was not exercised",
+    );
     clearRateLimits(compose);
     const restoredReport = runProof(compose, {
       PREVIEW_EXPECT: "rust",
@@ -286,9 +471,24 @@ async function main() {
       rollback: {
         config: "infra/compose/edge-preview-off.toml",
         selector: "EDGE_PREVIEW_ROUTES",
-        caddyContainerUnchanged: true,
-        edgeContainerRecreated: true,
-        edgeImageUnchanged: true,
+        caddyContainerUnchanged: rolledBack.caddy === before.caddy,
+        edgeContainerRecreated: rolledBack.edge !== before.edge,
+        edgeImageUnchanged: rollbackImageUnchanged,
+        restoredImageUnchanged: restoreImageUnchanged,
+        edgeAddress: {
+          live: before.edgeAddress,
+          rollback: rolledBack.edgeAddress,
+          restored: restored.edgeAddress,
+          liveToRollbackChanged: rolledBack.edgeAddress !== before.edgeAddress,
+          rollbackToRestoreChanged: restored.edgeAddress !== rolledBack.edgeAddress,
+          addressHeldToForceRollbackChange: rollbackAddress.forced,
+          addressHeldToForceRestoreChange: restoreAddress.forced,
+        },
+        apiRestartedAfterEveryEdgeRecreate: true,
+        caddyRefresh:
+          "Caddy's dynamic upstream re-resolved the edge within one second; the Caddy container ID stayed unchanged",
+        trustedProxyRefresh:
+          "The API was restarted after each edge recreate so its caddy/edge hostname cache resolved the current address. A production rollback that changes the edge address needs the 30-second trusted-proxy refresh or an API restart; Caddy itself refreshes within one second. The route-file switch still needs no image rebuild or Caddy rewrite.",
         nodeOwned: {
           health: rollbackReport.steps.health?.ownedBy,
           claims: rollbackReport.steps.claims?.ownedBy,
@@ -306,13 +506,37 @@ async function main() {
         canariesAbsent: true,
       },
       clientIdentity: {
-        spoofedForwardedForAttempts: 10,
-        oneClientBucket: true,
-        blocked: onReport.steps.rateLimit?.blocked,
-        directClientStatus: directClient.status,
-        directClientBlocked: false,
+        throughCaddy: {
+          attempts: onReport.steps.rateLimit?.attempts,
+          spoofedForwardedFor: onReport.steps.rateLimit?.spoofedForwardedFor,
+          statuses: onReport.steps.rateLimit?.statuses,
+          blockedOnAttempt: onReport.steps.rateLimit?.blockedOnAttempt,
+          retryAfterHeader: onReport.steps.rateLimit?.retryAfterHeader,
+        },
+        directToNode: {
+          attempts: controls.direct.statuses.length,
+          spoofedForwardedFor: controls.direct.spoofs,
+          statuses: controls.direct.statuses,
+          blockedOnAttempt: controls.direct.statuses.length,
+        },
+        secondCaddyClient: {
+          status: controls.second.status,
+          blocked: controls.second.status === 429,
+        },
+        bucketKey: "resolved client address + auth path",
         bucketIsolation:
-          "the disposable rateLimit table is cleared between phases; each phase still proves 10 allowed then 429",
+          "the disposable rateLimit table is cleared between phases; each phase still proves ten allowed then 429",
+        trustAllControl:
+          "eleven direct requests from the API loopback, each with a different spoofed X-Forwarded-For, share one bucket: ten 401 then 429. Trust-all would leave the eleventh at 401.",
+        noTrustControl:
+          "one failed sign-in from the API container through Caddy, with a different synthetic email, stays 401 after the proof container's bucket is exhausted. Trusting no forwarded hop would bucket both Caddy clients as the edge address and answer 429.",
+      },
+      exportParity: {
+        entries: onReport.steps.export?.entries,
+        entryCountsEqual: onReport.steps.export?.entryCountsEqual,
+        payloadsEqual: onReport.steps.export?.payloadsEqual,
+        payloadEntriesCompared: onReport.steps.export?.payloadEntriesCompared,
+        manifestEqualIgnoringExportedAt: onReport.steps.export?.manifestEqualIgnoringExportedAt,
       },
       runs: { on: onReport, rollback: rollbackReport, restored: restoredReport },
     };
@@ -328,6 +552,7 @@ async function main() {
     }
     throw error;
   } finally {
+    removeAddressHolder();
     if (!removeManagedComputers(compose, project)) cleanupFailed = true;
     try {
       compose(["down", "--volumes", "--remove-orphans"]);

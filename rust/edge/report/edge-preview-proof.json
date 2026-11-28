@@ -4,7 +4,7 @@
   "date": "2026-11-28",
   "previewOrigin": "http://127.0.0.1:3200",
   "previewPort": 3200,
-  "composeProject": "rakazo-edge-preview-77052-mx0de5ne",
+  "composeProject": "rakazo-edge-preview-86600-mx0f1mel",
   "stack": [
     "infra/compose/docker-compose.topology.yml",
     "infra/compose/docker-compose.edge-preview.yml"
@@ -15,6 +15,19 @@
     "caddyContainerUnchanged": true,
     "edgeContainerRecreated": true,
     "edgeImageUnchanged": true,
+    "restoredImageUnchanged": true,
+    "edgeAddress": {
+      "live": "172.18.0.8",
+      "rollback": "172.18.0.10",
+      "restored": "172.18.0.8",
+      "liveToRollbackChanged": true,
+      "rollbackToRestoreChanged": true,
+      "addressHeldToForceRollbackChange": true,
+      "addressHeldToForceRestoreChange": false
+    },
+    "apiRestartedAfterEveryEdgeRecreate": true,
+    "caddyRefresh": "Caddy's dynamic upstream re-resolved the edge within one second; the Caddy container ID stayed unchanged",
+    "trustedProxyRefresh": "The API was restarted after each edge recreate so its caddy/edge hostname cache resolved the current address. A production rollback that changes the edge address needs the 30-second trusted-proxy refresh or an API restart; Caddy itself refreshes within one second. The route-file switch still needs no image rebuild or Caddy rewrite.",
     "nodeOwned": {
       "health": "node",
       "claims": "node",
@@ -39,12 +52,58 @@
     "canariesAbsent": true
   },
   "clientIdentity": {
-    "spoofedForwardedForAttempts": 10,
-    "oneClientBucket": true,
-    "blocked": 429,
-    "directClientStatus": 401,
-    "directClientBlocked": false,
-    "bucketIsolation": "the disposable rateLimit table is cleared between phases; each phase still proves 10 allowed then 429"
+    "throughCaddy": {
+      "attempts": 11,
+      "spoofedForwardedFor": 11,
+      "statuses": [
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        429
+      ],
+      "blockedOnAttempt": 11,
+      "retryAfterHeader": true
+    },
+    "directToNode": {
+      "attempts": 11,
+      "spoofedForwardedFor": 11,
+      "statuses": [
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        401,
+        429
+      ],
+      "blockedOnAttempt": 11
+    },
+    "secondCaddyClient": {
+      "status": 401,
+      "blocked": false
+    },
+    "bucketKey": "resolved client address + auth path",
+    "bucketIsolation": "the disposable rateLimit table is cleared between phases; each phase still proves ten allowed then 429",
+    "trustAllControl": "eleven direct requests from the API loopback, each with a different spoofed X-Forwarded-For, share one bucket: ten 401 then 429. Trust-all would leave the eleventh at 401.",
+    "noTrustControl": "one failed sign-in from the API container through Caddy, with a different synthetic email, stays 401 after the proof container's bucket is exhausted. Trusting no forwarded hop would bucket both Caddy clients as the edge address and answer 429."
+  },
+  "exportParity": {
+    "entries": 2,
+    "entryCountsEqual": true,
+    "payloadsEqual": true,
+    "payloadEntriesCompared": 1,
+    "manifestEqualIgnoringExportedAt": true
   },
   "runs": {
     "on": {
@@ -89,7 +148,17 @@
             "better-auth.session_token",
             "rakazo_last_sign_in"
           ],
-          "httpOnly": true
+          "session": {
+            "httpOnly": true,
+            "pathRoot": true,
+            "sameSiteLax": true
+          },
+          "lastSignIn": {
+            "present": true,
+            "httpOnly": false,
+            "pathRoot": true,
+            "sameSiteLax": true
+          }
         },
         "presets": {
           "edge": 200,
@@ -124,9 +193,9 @@
         },
         "rpc": {
           "procedure": "me",
-          "email": "edge-preview-1795867961894-e4070344@rakazo.test",
-          "userId": "1nD7QZS0fGRcB0koS9qHCbdBVbHkxNpr",
-          "spaceId": "72bcda7faf0dbc76e37b5b3e2c619af8"
+          "emailMatches": true,
+          "userIdPresent": true,
+          "spaceIdPresent": true
         },
         "stream": {
           "firstFrameMs": 0,
@@ -147,8 +216,13 @@
           "transport": "Caddy flush_interval -1"
         },
         "export": {
-          "bytes": 764,
+          "bytes": 763,
+          "directNodeBytes": 763,
           "entries": 2,
+          "entryCountsEqual": true,
+          "payloadsEqual": true,
+          "payloadEntriesCompared": 1,
+          "manifestEqualIgnoringExportedAt": true,
           "type": "application/zip",
           "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""
         },
@@ -172,18 +246,31 @@
           "reason": "session-ended"
         },
         "rateLimit": {
-          "attempts": 10,
-          "spoofedForwardedFor": 10,
+          "attempts": 11,
+          "spoofedForwardedFor": 11,
+          "statuses": [
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            429
+          ],
+          "blockedOnAttempt": 11,
           "blocked": 429,
-          "oneClientBucket": true,
           "retryAfterHeader": true
         }
       },
       "canaries": {
-        "cookie": "preview-canary-cookie-d0a9344049a8705e",
-        "authorization": "preview-canary-auth-9fda62ebfa4841c8",
-        "referer": "preview-canary-referer-f6303c86722fc576",
-        "uri": "preview-canary-uri-625b5a5812563e43"
+        "cookie": "preview-canary-cookie-61a5796b8225b2b7",
+        "authorization": "preview-canary-auth-ef272fc55f6d2faf",
+        "referer": "preview-canary-referer-c3eb18d8a9ee9f1b",
+        "uri": "preview-canary-uri-f05afcfa3bcf3e00"
       },
       "ok": true
     },
@@ -229,7 +316,17 @@
             "better-auth.session_token",
             "rakazo_last_sign_in"
           ],
-          "httpOnly": true
+          "session": {
+            "httpOnly": true,
+            "pathRoot": true,
+            "sameSiteLax": true
+          },
+          "lastSignIn": {
+            "present": true,
+            "httpOnly": false,
+            "pathRoot": true,
+            "sameSiteLax": true
+          }
         },
         "presets": {
           "edge": 200,
@@ -264,9 +361,9 @@
         },
         "rpc": {
           "procedure": "me",
-          "email": "edge-preview-1795867971955-2e9a9acf@rakazo.test",
-          "userId": "HbuV8wudSi7pK5dUeBtbynkgN47xjKYK",
-          "spaceId": "7ce4cfec796b450b7f559005857bfa03"
+          "emailMatches": true,
+          "userIdPresent": true,
+          "spaceIdPresent": true
         },
         "stream": {
           "firstFrameMs": 0,
@@ -287,8 +384,13 @@
           "transport": "Caddy flush_interval -1"
         },
         "export": {
-          "bytes": 763,
+          "bytes": 764,
+          "directNodeBytes": 764,
           "entries": 2,
+          "entryCountsEqual": true,
+          "payloadsEqual": true,
+          "payloadEntriesCompared": 1,
+          "manifestEqualIgnoringExportedAt": true,
           "type": "application/zip",
           "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""
         },
@@ -312,18 +414,31 @@
           "reason": "session-ended"
         },
         "rateLimit": {
-          "attempts": 10,
-          "spoofedForwardedFor": 10,
+          "attempts": 11,
+          "spoofedForwardedFor": 11,
+          "statuses": [
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            401,
+            429
+          ],
+          "blockedOnAttempt": 11,
           "blocked": 429,
-          "oneClientBucket": true,
           "retryAfterHeader": true
         }
       },
       "canaries": {
-        "cookie": "preview-canary-cookie-91dce9c10d08de94",
-        "authorization": "preview-canary-auth-5fc3eb032bb87662",
-        "referer": "preview-canary-referer-30b6166aceb4d862",
-        "uri": "preview-canary-uri-d82510cdfee64212"
+        "cookie": "preview-canary-cookie-0c60d2c0f45e17db",
+        "authorization": "preview-canary-auth-ef0b567d8a9ee92d",
+        "referer": "preview-canary-referer-20af95c676c6a244",
+        "uri": "preview-canary-uri-d028bf7f9344d5f9"
       },
       "ok": true
     },
@@ -369,7 +484,17 @@
             "better-auth.session_token",
             "rakazo_last_sign_in"
           ],
-          "httpOnly": true
+          "session": {
+            "httpOnly": true,
+            "pathRoot": true,
+            "sameSiteLax": true
+          },
+          "lastSignIn": {
+            "present": true,
+            "httpOnly": false,
+            "pathRoot": true,
+            "sameSiteLax": true
+          }
         },
         "presets": {
           "edge": 200,

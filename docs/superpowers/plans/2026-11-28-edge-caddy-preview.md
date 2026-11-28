@@ -22,6 +22,17 @@ Deviations from the draft below:
 - Caddy needs `cap_add: NET_BIND_SERVICE` because its image carries that file capability and `no-new-privileges` refuses to exec it otherwise, even on port 8080.
 - Each phase clears the disposable `rateLimit` table: Compose gives sequential one-off proof containers the same network address, so the first phase's bucket would otherwise answer 429 before the next phase proved anything. Every phase still proves ten allowed attempts and the eleventh blocked.
 
+### Fix round (2026-11-28)
+
+The first live run passed but did not prove client identity, and its public evidence carried synthetic account identifiers. The gate now:
+
+- Restarts the API after Caddy and the edge are up, and again after each edge recreate. The API caches trusted-proxy hostnames for 30 seconds and set that cache even when its startup lookup failed, so without the restart the whole Caddy chain could bucket as the edge address while the old 10-then-429 step still passed. A production rollback that changes the edge address needs the 30-second trusted-proxy refresh or an API restart; Caddy itself refreshes its upstream within 1 second. The route-file switch still needs no image rebuild or Caddy rewrite.
+- Adds two controls that fail under the wrong trust setting. Eleven direct requests to the API loopback, each with a different spoofed `X-Forwarded-For` and the same email, must share one bucket (ten `401`, then `429`); under trust-all the eleventh would stay `401`. One failed sign-in through Caddy from the long-lived API container, with a different email, must stay `401` after the proof container's bucket is exhausted; trusting no forwarded hop would bucket both Caddy clients as the edge address and answer `429`.
+- Captures the edge address before and after each recreate. If Docker reuses it, a temporary project-scoped container holds the old address on the Compose network while the edge starts, so both Caddy's dynamic refresh and the API's renamed trust entry are actually exercised. The holder is removed in `finally`.
+- Asserts both signup cookies and their attributes: `better-auth.session_token` is HttpOnly, Path=/, SameSite=Lax; `rakazo_last_sign_in` is present, Path=/, SameSite=Lax, and not HttpOnly.
+- Compares the Caddy ZIP with a second direct-Node export: entry counts, each non-manifest entry's uncompressed bytes and central-directory CRC32/size, and the manifest after removing `exportedAt`.
+- Reports measured statuses, addresses, and payload flags instead of `oneClientBucket: true`, and keeps emails, user IDs, and space IDs out of the report and stderr.
+
 ## Global constraints
 
 - Preview/topology only. No production Caddy route, production Compose, deploy change, or live traffic.

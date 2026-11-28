@@ -18,7 +18,7 @@ import {
   httpUpgrade,
   pingPong,
   pumpSse,
-  zipEntryCount,
+  readZipEntries,
 } from "./edge-proof-helpers.mjs";
 import { cookieNames, proveSourcePresets } from "./topology-presets.mjs";
 
@@ -56,8 +56,8 @@ function assertOwnership(label, response) {
   }
 }
 
-async function post(path, body, headers = {}) {
-  const response = await fetch(`${PREVIEW}${path}`, {
+async function postTo(base, path, body, headers = {}) {
+  const response = await fetch(`${base}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
@@ -72,6 +72,8 @@ async function post(path, body, headers = {}) {
   }
   return { response, setCookies, text, json };
 }
+
+const post = (path, body, headers = {}) => postTo(PREVIEW, path, body, headers);
 
 async function waitForPreview() {
   const deadline = Date.now() + 30_000;
@@ -92,8 +94,9 @@ async function waitForPreview() {
   throw new Error(`Caddy did not answer GET /health and GET /ready: ${last}`);
 }
 
-async function rpc(procedure, input, headers = {}) {
-  const { response, text, json } = await post(
+async function rpcAt(base, procedure, input, headers = {}) {
+  const { response, text, json } = await postTo(
+    base,
     `/rpc/${procedure}`,
     input === undefined ? {} : { json: input },
     { origin: ORIGIN, cookie: cookieHeader(), ...headers },
@@ -108,6 +111,8 @@ async function rpc(procedure, input, headers = {}) {
   );
   return json.json;
 }
+
+const rpc = (procedure, input, headers = {}) => rpcAt(PREVIEW, procedure, input, headers);
 
 async function proveHealth(report) {
   mark("health");
@@ -333,23 +338,44 @@ async function proveSignup(report) {
     signup.response.status === 200,
     `signup answered ${signup.response.status}: ${signup.text.slice(0, 500)}`,
   );
-  assert(signup.setCookies.length >= 1, "signup returned no Set-Cookie through Caddy");
+  assert(signup.setCookies.length >= 2, "signup returned fewer than two Set-Cookie headers");
   const sessionCookie = signup.setCookies.find((value) =>
     /^(?:__Secure-)?better-auth\.session_token=/.test(value),
   );
+  const lastSignInCookie = signup.setCookies.find((value) => /^rakazo_last_sign_in=/.test(value));
   assert(
     sessionCookie,
     `no session_token Set-Cookie; saw ${cookieNames(signup.setCookies).join(", ")}`,
   );
-  assert(/;\s*httponly/i.test(sessionCookie), "session cookie is not HttpOnly");
-  assert(/;\s*path=\//i.test(sessionCookie), "session cookie path is not /");
-  assert(/;\s*samesite=lax/i.test(sessionCookie), "session cookie SameSite is not Lax");
+  assert(
+    lastSignInCookie,
+    `no rakazo_last_sign_in Set-Cookie; saw ${cookieNames(signup.setCookies).join(", ")}`,
+  );
+  const session = {
+    httpOnly: /;\s*httponly/i.test(sessionCookie),
+    pathRoot: /;\s*path=\//i.test(sessionCookie),
+    sameSiteLax: /;\s*samesite=lax/i.test(sessionCookie),
+  };
+  assert(session.httpOnly, "session cookie is not HttpOnly");
+  assert(session.pathRoot, "session cookie path is not /");
+  assert(session.sameSiteLax, "session cookie SameSite is not Lax");
+  const lastSignIn = {
+    present: true,
+    httpOnly: /;\s*httponly/i.test(lastSignInCookie),
+    pathRoot: /;\s*path=\//i.test(lastSignInCookie),
+    sameSiteLax: /;\s*samesite=lax/i.test(lastSignInCookie),
+  };
+  // The page reads this cookie to preselect the last provider, so it must not be HttpOnly.
+  assert(!lastSignIn.httpOnly, "rakazo_last_sign_in is HttpOnly; the page cannot read it");
+  assert(lastSignIn.pathRoot, "rakazo_last_sign_in path is not /");
+  assert(lastSignIn.sameSiteLax, "rakazo_last_sign_in SameSite is not Lax");
   assert(cookieHeader().includes("session_token="), "cookie jar does not hold the session cookie");
   report.steps.signup = {
     status: 200,
     setCookieCount: signup.setCookies.length,
     cookieNames: cookieNames(signup.setCookies),
-    httpOnly: true,
+    session,
+    lastSignIn,
   };
   return email;
 }
@@ -371,12 +397,18 @@ async function provePresets(report) {
 async function proveRpc(report, email) {
   mark("rpc");
   const me = await rpc("me");
-  assert(me.email === email, `me returned ${me.email}, expected ${email}`);
+  // The account identifiers stay local; public evidence records only that they matched.
+  assert(me.email === email, "me returned another account");
   assert(typeof me.userId === "string" && me.userId.length > 0, "me returned no userId");
   assert(typeof me.spaceId === "string" && me.spaceId.length > 0, "me returned no spaceId");
   const space = { "x-rakazo-space-id": me.spaceId };
-  report.steps.rpc = { procedure: "me", email: me.email, userId: me.userId, spaceId: me.spaceId };
-  return space;
+  report.steps.rpc = {
+    procedure: "me",
+    emailMatches: true,
+    userIdPresent: true,
+    spaceIdPresent: true,
+  };
+  return { space, userId: me.userId };
 }
 
 async function proveStream(report, space) {
@@ -471,6 +503,41 @@ async function proveStream(report, space) {
   };
 }
 
+/** JSON with object keys sorted, so two exports compare independently of property order. */
+function stableJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** The manifest is the one entry that cannot be byte-equal: each export stamps its own time. */
+function manifestWithoutExportedAt(entry) {
+  const manifest = JSON.parse(entry.body.toString("utf8"));
+  const { exportedAt: _exportedAt, ...rest } = manifest;
+  return stableJson(rest);
+}
+
+async function downloadExport(base, token) {
+  const response = await fetch(`${base}/api/account/export?token=${encodeURIComponent(token)}`, {
+    redirect: "manual",
+  });
+  assert(
+    response.status === 200,
+    `account export from ${new URL(base).host} answered ${response.status}`,
+  );
+  return {
+    type: response.headers.get("content-type") ?? "",
+    disposition: response.headers.get("content-disposition") ?? "",
+    cache: response.headers.get("cache-control") ?? "",
+    bytes: Buffer.from(await response.arrayBuffer()),
+  };
+}
+
 async function proveExport(report, space) {
   mark("export");
   const confirmation = await post(
@@ -487,15 +554,8 @@ async function proveExport(report, space) {
     typeof exported.token === "string" && exported.token.length >= 20,
     "export/accountToken returned no token",
   );
-  const zipResponse = await fetch(
-    `${PREVIEW}/api/account/export?token=${encodeURIComponent(exported.token)}`,
-    { redirect: "manual" },
-  );
-  assert(zipResponse.status === 200, `account export answered ${zipResponse.status}`);
-  const type = zipResponse.headers.get("content-type") ?? "";
-  const disposition = zipResponse.headers.get("content-disposition") ?? "";
-  const cache = zipResponse.headers.get("cache-control") ?? "";
-  const bytes = Buffer.from(await zipResponse.arrayBuffer());
+  const archive = await downloadExport(PREVIEW, exported.token);
+  const { type, disposition, cache, bytes } = archive;
   assert(type === "application/zip", `export content-type is ${type}`);
   assert(
     /^attachment; filename="rakazo-export-\d{4}-\d{2}-\d{2}\.zip"$/.test(disposition),
@@ -511,9 +571,51 @@ async function proveExport(report, space) {
     "export is not a zip",
   );
   assert(bytes.includes(Buffer.from("manifest.json")), "zip has no manifest.json");
-  const entries = zipEntryCount(bytes);
-  assert(entries > 0, `zip central directory has ${entries} entries`);
-  report.steps.export = { bytes: bytes.length, entries, type, disposition };
+  const entries = readZipEntries(bytes);
+  assert(entries.length > 0, `zip central directory has ${entries.length} entries`);
+
+  // The same session cookie and Origin against the direct Node port must produce the same payload.
+  const directExport = await rpcAt(API, "export/accountToken", undefined, space);
+  assert(
+    typeof directExport.token === "string" && directExport.token.length >= 20,
+    "direct Node export/accountToken returned no token",
+  );
+  const directArchive = await downloadExport(API, directExport.token);
+  const directEntries = readZipEntries(directArchive.bytes);
+  assert(
+    entries.length === directEntries.length,
+    `Caddy archive has ${entries.length} entries; direct Node has ${directEntries.length}`,
+  );
+  const caddyByName = new Map(entries.map((entry) => [entry.name, entry]));
+  let payloadsCompared = 0;
+  for (const [index, direct] of directEntries.entries()) {
+    const caddy = caddyByName.get(direct.name);
+    assert(caddy, `direct Node archive entry ${index} is missing from the Caddy archive`);
+    if (direct.name === "manifest.json") {
+      assert(
+        manifestWithoutExportedAt(direct) === manifestWithoutExportedAt(caddy),
+        "the manifests differ beyond exportedAt",
+      );
+      continue;
+    }
+    assert(
+      direct.crc32 === caddy.crc32 && direct.uncompressedSize === caddy.uncompressedSize,
+      `direct Node archive entry ${index} differs in size or CRC32`,
+    );
+    assert(direct.body.equals(caddy.body), `direct Node archive entry ${index} differs from Caddy`);
+    payloadsCompared += 1;
+  }
+  report.steps.export = {
+    bytes: bytes.length,
+    directNodeBytes: directArchive.bytes.length,
+    entries: entries.length,
+    entryCountsEqual: true,
+    payloadsEqual: true,
+    payloadEntriesCompared: payloadsCompared,
+    manifestEqualIgnoringExportedAt: true,
+    type,
+    disposition,
+  };
 }
 
 async function proveDevice(report, userId) {
@@ -666,6 +768,7 @@ async function proveRateLimit(report) {
   mark("rate-limit");
   const email = `edge-preview-rate-${Date.now()}-${randomBytes(4).toString("hex")}@rakazo.test`;
   const spoofed = [];
+  const statuses = [];
   for (let index = 0; index < 10; index += 1) {
     const spoof = `198.51.100.${index + 1}`;
     spoofed.push(spoof);
@@ -674,16 +777,20 @@ async function proveRateLimit(report) {
       { email, password: "definitely-not-the-password" },
       { origin: ORIGIN, "x-forwarded-for": spoof },
     );
+    statuses.push(attempt.response.status);
     assert(
       attempt.response.status === 401,
       `spoofed sign-in attempt ${index + 1} answered ${attempt.response.status}: ${attempt.text.slice(0, 300)}`,
     );
   }
+  const finalSpoof = "203.0.113.250";
+  spoofed.push(finalSpoof);
   const blocked = await post(
     "/api/auth/sign-in/email",
     { email, password: "definitely-not-the-password" },
-    { origin: ORIGIN, "x-forwarded-for": "203.0.113.250" },
+    { origin: ORIGIN, "x-forwarded-for": finalSpoof },
   );
+  statuses.push(blocked.response.status);
   assert(
     blocked.response.status === 429,
     `the eleventh spoofed sign-in answered ${blocked.response.status}, expected 429`,
@@ -691,10 +798,11 @@ async function proveRateLimit(report) {
   assert(/too many requests/i.test(blocked.text), `the 429 body is ${blocked.text.slice(0, 300)}`);
   assert(blocked.response.headers.get("x-retry-after"), "the 429 reply carries no X-Retry-After");
   report.steps.rateLimit = {
-    attempts: 10,
+    attempts: statuses.length,
     spoofedForwardedFor: spoofed.length,
+    statuses,
+    blockedOnAttempt: statuses.length,
     blocked: 429,
-    oneClientBucket: true,
     retryAfterHeader: true,
   };
 }
@@ -714,22 +822,21 @@ async function main() {
   await proveHealth(report);
   await proveClaims(report);
   if (SCOPE === "quick") {
-    const email = await proveSignup(report);
+    await proveSignup(report);
     await provePresets(report);
     report.steps.rpc = { skipped: "quick scope" };
     report.ok = true;
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    process.stderr.write(`edge preview proof: quick ok for ${email}\n`);
+    process.stderr.write("edge preview proof: quick ok\n");
     return;
   }
 
   await sendRedactionCanaries(report);
   const email = await proveSignup(report);
   await provePresets(report);
-  const space = await proveRpc(report, email);
+  const { space, userId } = await proveRpc(report, email);
   await proveStream(report, space);
   await proveExport(report, space);
-  const userId = report.steps.rpc.userId;
   const device = await proveDevice(report, userId);
   await proveRevocation(report, device);
   // Run last: it consumes the sign-in bucket for this proof container's address.
