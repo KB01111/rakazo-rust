@@ -4,7 +4,7 @@
   "date": "2026-11-28",
   "previewOrigin": "http://127.0.0.1:3200",
   "previewPort": 3200,
-  "composeProject": "rakazo-edge-preview-87460-mx0g57dh",
+  "composeProject": "rakazo-edge-preview-67860-mx0gwu2s",
   "stack": [
     "infra/compose/docker-compose.topology.yml",
     "infra/compose/docker-compose.edge-preview.yml"
@@ -267,10 +267,10 @@
         }
       },
       "canaries": {
-        "cookie": "preview-canary-cookie-9eecf23f56e1adbe",
-        "authorization": "preview-canary-auth-9af34f84b048a93d",
-        "referer": "preview-canary-referer-f312095bec7764cb",
-        "uri": "preview-canary-uri-c6209c4289fbcc1d"
+        "cookie": "preview-canary-cookie-98fed415aafef19a",
+        "authorization": "preview-canary-auth-fa3622acbb1dfe63",
+        "referer": "preview-canary-referer-730f094c8dbc9df7",
+        "uri": "preview-canary-uri-70606f69737e7983"
       },
       "ok": true
     },
@@ -384,8 +384,8 @@
           "transport": "Caddy flush_interval -1"
         },
         "export": {
-          "bytes": 762,
-          "directNodeBytes": 763,
+          "bytes": 765,
+          "directNodeBytes": 765,
           "entries": 2,
           "entryCountsEqual": true,
           "payloadsEqual": true,
@@ -435,10 +435,10 @@
         }
       },
       "canaries": {
-        "cookie": "preview-canary-cookie-9b8b2e1d4608e10f",
-        "authorization": "preview-canary-auth-cad6bf41130c2450",
-        "referer": "preview-canary-referer-8d8f966fbd15beca",
-        "uri": "preview-canary-uri-9fb26a4abfaf1d72"
+        "cookie": "preview-canary-cookie-7de8024545ba8d1c",
+        "authorization": "preview-canary-auth-2e65908b97dc5d97",
+        "referer": "preview-canary-referer-c24e4e63c501476b",
+        "uri": "preview-canary-uri-75e51da77dd65f8d"
       },
       "ok": true
     },

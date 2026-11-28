@@ -114,9 +114,90 @@ test("compareZipArchives reports a payload mismatch", () => {
     ["records.jsonl", "two\n"],
   ]);
   const comparison = compareZipArchives(left, right);
-  assert.equal(comparison.payloadEntriesCompared, 1);
+  assert.equal(comparison.payloadEntriesCompared, 0);
   assert.equal(comparison.payloadsEqual, false);
   assert.match(comparison.problem, /differs/);
+});
+
+test("compareZipArchives reports a payload missing from either side", () => {
+  const withPayload = buildArchive([
+    ["manifest.json", manifest("2026-11-28T00:00:00.000Z")],
+    ["records.jsonl", "one\n"],
+  ]);
+  const withoutPayload = buildArchive([["manifest.json", manifest("2026-11-28T00:00:00.000Z")]]);
+
+  const missingFromRight = compareZipArchives(withPayload, withoutPayload);
+  assert.equal(missingFromRight.entryCountsEqual, false);
+  assert.equal(missingFromRight.payloadEntriesCompared, 0);
+  assert.equal(missingFromRight.payloadsEqual, false);
+  assert.match(missingFromRight.problem, /Caddy archive entry 1 is missing/);
+
+  const missingFromLeft = compareZipArchives(withoutPayload, withPayload);
+  assert.equal(missingFromLeft.entryCountsEqual, false);
+  assert.equal(missingFromLeft.payloadEntriesCompared, 0);
+  assert.equal(missingFromLeft.payloadsEqual, false);
+  assert.match(missingFromLeft.problem, /direct Node archive entry 1 is missing/);
+});
+
+test("compareZipArchives fails a Caddy-only extra payload with equal counts", () => {
+  const left = buildArchive([
+    ["manifest.json", manifest("2026-11-28T00:00:00.000Z")],
+    ["caddy-only.jsonl", "one\n"],
+  ]);
+  const right = buildArchive([
+    ["manifest.json", manifest("2026-11-28T00:00:00.000Z")],
+    ["node-only.jsonl", "two\n"],
+  ]);
+  const comparison = compareZipArchives(left, right);
+  assert.equal(comparison.entryCountsEqual, true);
+  assert.equal(comparison.payloadEntriesCompared, 0);
+  assert.equal(comparison.payloadsEqual, false);
+  assert.match(comparison.problem, /Caddy archive entry 1 is missing/);
+});
+
+test("compareZipArchives rejects duplicate entry names without counting twice", () => {
+  const leftDuplicate = buildArchive([
+    ["manifest.json", manifest("2026-11-28T00:00:00.000Z")],
+    ["records.jsonl", "one\n"],
+    ["records.jsonl", "two\n"],
+  ]);
+  const rightDuplicate = buildArchive([
+    ["manifest.json", manifest("2026-11-28T00:00:00.000Z")],
+    ["records.jsonl", "one\n"],
+    ["records.jsonl", "one\n"],
+  ]);
+  const single = buildArchive([
+    ["manifest.json", manifest("2026-11-28T00:00:00.000Z")],
+    ["records.jsonl", "one\n"],
+  ]);
+
+  const leftComparison = compareZipArchives(leftDuplicate, single);
+  assert.equal(leftComparison.payloadEntriesCompared, 1);
+  assert.equal(leftComparison.payloadsEqual, false);
+  assert.equal(leftComparison.problem, "an archive has duplicate entry names");
+
+  const rightComparison = compareZipArchives(single, rightDuplicate);
+  assert.equal(rightComparison.payloadEntriesCompared, 1);
+  assert.equal(rightComparison.payloadsEqual, false);
+  assert.equal(rightComparison.problem, "an archive has duplicate entry names");
+});
+
+test("compareZipArchives rejects a malformed manifest without echoing it", () => {
+  const malformed = buildArchive([["manifest.json", '{"broken":"secret-id"']]);
+  const valid = buildArchive([["manifest.json", manifest("2026-11-28T00:00:00.000Z")]]);
+  for (const [left, right] of [
+    [malformed, valid],
+    [valid, malformed],
+  ]) {
+    assert.throws(
+      () => compareZipArchives(left, right),
+      (error) => {
+        assert.equal(error.message, "manifest.json is not valid JSON");
+        assert.equal(error.message.includes("secret-id"), false);
+        return true;
+      },
+    );
+  }
 });
 
 test("compareZipArchives reports a missing manifest", () => {

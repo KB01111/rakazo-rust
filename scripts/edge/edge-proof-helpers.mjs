@@ -340,51 +340,87 @@ function stableJson(value) {
 
 /** The manifest is the one entry that cannot be byte-equal: each export stamps its own time. */
 function manifestWithoutExportedAt(entry) {
-  const manifest = JSON.parse(entry.body.toString("utf8"));
+  let manifest;
+  try {
+    manifest = JSON.parse(entry.body.toString("utf8"));
+  } catch {
+    throw new Error("manifest.json is not valid JSON");
+  }
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    throw new Error("manifest.json is not valid JSON");
+  }
   const { exportedAt: _exportedAt, ...rest } = manifest;
   return stableJson(rest);
+}
+
+/** The first entry for each name, with its original index, and whether a name repeated. */
+function uniqueEntries(entries) {
+  const seen = new Set();
+  const unique = [];
+  for (const [index, entry] of entries.entries()) {
+    if (seen.has(entry.name)) continue;
+    seen.add(entry.name);
+    unique.push({ entry, index });
+  }
+  return { unique, duplicated: unique.length !== entries.length };
 }
 
 /**
  * Compares two account-export archives by entry name. Every non-manifest entry must match in
  * uncompressed bytes, central-directory CRC32, and size; the manifest may differ only in
- * `exportedAt`. `problem` names the first mismatch by index, never by entry name, because export
- * names contain account or space ids.
+ * `exportedAt`. Duplicate names in either archive are rejected, and both directions are checked so
+ * each side must account for the other's entries. `problem` names the first mismatch by index or by
+ * a generic label, never by entry name, because export names contain account or space ids.
  */
 export function compareZipArchives(leftBytes, rightBytes) {
   const left = readZipEntries(leftBytes);
   const right = readZipEntries(rightBytes);
-  const leftByName = new Map(left.map((entry) => [entry.name, entry]));
-  const leftManifest = left.find((entry) => entry.name === "manifest.json");
-  const rightManifest = right.find((entry) => entry.name === "manifest.json");
+  const leftView = uniqueEntries(left);
+  const rightView = uniqueEntries(right);
+  const leftByName = new Map(leftView.unique.map(({ entry }) => [entry.name, entry]));
+  const rightByName = new Map(rightView.unique.map(({ entry }) => [entry.name, entry]));
   let problem;
   let payloadsEqual = true;
   let manifestEqualIgnoringExportedAt = true;
-  let payloadEntriesCompared = 0;
+  if (leftView.duplicated || rightView.duplicated) {
+    payloadsEqual = false;
+    problem = "an archive has duplicate entry names";
+  }
+  const leftManifest = leftByName.get("manifest.json");
+  const rightManifest = rightByName.get("manifest.json");
   if (!leftManifest || !rightManifest) {
     manifestEqualIgnoringExportedAt = false;
-    problem = "an archive has no manifest.json";
+    problem ??= "an archive has no manifest.json";
   } else if (manifestWithoutExportedAt(leftManifest) !== manifestWithoutExportedAt(rightManifest)) {
     manifestEqualIgnoringExportedAt = false;
-    problem = "the manifests differ beyond exportedAt";
+    problem ??= "the manifests differ beyond exportedAt";
   }
-  for (const [index, entry] of right.entries()) {
-    const other = leftByName.get(entry.name);
+  let payloadEntriesCompared = 0;
+  for (const { entry, index } of leftView.unique) {
+    if (entry.name === "manifest.json") continue;
+    const other = rightByName.get(entry.name);
     if (!other) {
       payloadsEqual = false;
-      problem ??= `direct Node archive entry ${index} is missing from the Caddy archive`;
+      problem ??= `Caddy archive entry ${index} is missing from the direct Node archive`;
       continue;
     }
-    if (entry.name === "manifest.json") continue;
-    payloadEntriesCompared += 1;
     if (entry.crc32 !== other.crc32 || entry.uncompressedSize !== other.uncompressedSize) {
       payloadsEqual = false;
-      problem ??= `direct Node archive entry ${index} differs in size or CRC32`;
+      problem ??= `Caddy archive entry ${index} differs from the direct Node archive in size or CRC32`;
       continue;
     }
     if (!entry.body.equals(other.body)) {
       payloadsEqual = false;
-      problem ??= `direct Node archive entry ${index} differs from Caddy`;
+      problem ??= `Caddy archive entry ${index} differs from the direct Node archive`;
+      continue;
+    }
+    payloadEntriesCompared += 1;
+  }
+  for (const { entry, index } of rightView.unique) {
+    if (entry.name === "manifest.json") continue;
+    if (!leftByName.has(entry.name)) {
+      payloadsEqual = false;
+      problem ??= `direct Node archive entry ${index} is missing from the Caddy archive`;
     }
   }
   return {
