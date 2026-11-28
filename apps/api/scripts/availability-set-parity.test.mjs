@@ -815,6 +815,21 @@ const cases = [
     }),
   },
   {
+    // ILIKE's default escape is `\`, so `a\b` matches the literal `ab`; Node sends the raw name.
+    name: "skill-name-backslash",
+    actorSpace: (ids) => ids.spaces[1],
+    seed: async ({ skill }, ids) => {
+      await skill({ name: "ab" });
+      await skill({ id: ids.skillB, name: "a\\b", spaceId: ids.spaces[1] });
+    },
+    input: (ids) => ({
+      kind: "skill",
+      id: ids.skillB,
+      allSpaces: false,
+      spaceIds: [ids.spaces[1], ids.spaces[0]],
+    }),
+  },
+  {
     name: "mcp-slug-conflict",
     actorSpace: (ids) => ids.spaces[1],
     seed: async ({ server }, ids) => {
@@ -1109,6 +1124,7 @@ test("availability.set matches Node byte for byte and row for row", {
   const contentTypeBody = Buffer.from(JSON.stringify({ json: outageInputForValidation() }));
   for (const [label, spec, expectedStatus] of [
     ["missing", { body: contentTypeBody }, 404],
+    ["empty", { body: contentTypeBody, contentType: "" }, 404],
     ["mixed case", { body: contentTypeBody, contentType: "Application/JSON" }, 400],
     ["json patch", { body: contentTypeBody, contentType: "application/json-patch+json" }, 404],
     [

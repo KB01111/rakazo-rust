@@ -35,13 +35,28 @@ const actorBody = JSON.stringify({
 const nodeUpdateRequiredBody =
   '{"json":{"defined":false,"code":"CLIENT_UPDATE_REQUIRED","status":426,"message":"Update required"}}';
 const nodeOriginRefusedBody = '{"error":"Request origin is not allowed."}';
-const nodeTooLargeBody =
-  '{"error":"Request body is too large. Upload limit: 10 MiB per file."}';
+const nodeTooLargeBody = '{"error":"Request body is too large. Upload limit: 10 MiB per file."}';
 
-const { implement, ORPCError, os } = await import("@orpc/server");
-const { RPCHandler } = await import("@orpc/server/fetch");
+const { implement, ORPCError } = await import("@orpc/server");
+const { Hono } = await import("hono");
+const { cors } = await import("hono/cors");
 const { appContract } = await import("@rakazo/contracts");
 const { MCP_SOURCE_PRESETS } = await import("@rakazo/core");
+const { createLogger, installLogger } = await import("@rakazo/logging");
+const { requestLogging } = await import("@rakazo/logging/hono");
+const { mountRpcRoute } = await import("../src/http/rpc-route.ts");
+const { handleHttpError } = await import("../src/rpc-errors.ts");
+
+installLogger(createLogger({ service: "auth-presets-parity", level: "off", sinks: [] }));
+
+const env = {
+  webOrigin: origin,
+  apiUrl: origin,
+  authUrl: origin,
+  nodeEnv: "test",
+  maxUploadSizeBytes: 16 * 1024 * 1024,
+  minimumClientBuilds: {},
+};
 
 function deferred() {
   let resolve;
@@ -61,58 +76,89 @@ function withTimeout(promise, milliseconds, label) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** The exact body Node's real contract implementation writes for this procedure. */
-async function nodeSuccessBody() {
+/** Node's real Hono app with the presets route mounted as `mountRpcRoute` mounts it. */
+function nodeApp({ requestSession, handler }) {
   const osi = implement({
     capabilities: { sourcePresets: appContract.capabilities.sourcePresets },
   }).$context();
   const router = osi.router({
     capabilities: {
-      sourcePresets: osi.capabilities.sourcePresets.handler(() => MCP_SOURCE_PRESETS),
+      sourcePresets: osi.capabilities.sourcePresets.handler(({ context }) => handler(context)),
     },
   });
-  const rpc = new RPCHandler(router);
-  const { response } = await rpc.handle(
-    new Request(`http://127.0.0.1${route}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
+  const app = new Hono();
+  app.onError(handleHttpError);
+  app.use(
+    "*",
+    requestLogging(createLogger({ service: "auth-presets-parity", level: "off", sinks: [] })),
+  );
+  app.use(
+    "*",
+    cors({
+      origin,
+      credentials: true,
+      exposeHeaders: ["x-rakazo-build", "x-voice-id"],
     }),
-    { prefix: "/rpc" },
+  );
+  app.use("/rpc/*", async (c, next) => {
+    await next();
+    c.header("cache-control", "no-store");
+  });
+  mountRpcRoute(app, router, requestSession, env);
+  return app;
+}
+
+async function nodeCall(app) {
+  const response = await app.request(`http://127.0.0.1${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: "{}",
+  });
+  return {
+    status: response.status,
+    contentType: response.headers.get("content-type"),
+    retryAfter: response.headers.get("retry-after"),
+    cacheControl: response.headers.get("cache-control"),
+    body: await response.text(),
+  };
+}
+
+const actorSession = async () => ({ actor: JSON.parse(actorBody).actor, sessionId: "session-1" });
+
+/** The exact body Node's real contract implementation writes for this procedure. */
+async function nodeSuccessBody() {
+  const response = await nodeCall(
+    nodeApp({ requestSession: actorSession, handler: () => MCP_SOURCE_PRESETS }),
   );
   assert.equal(response.status, 200);
-  return response.text();
+  return response.body;
 }
 
-/** What Node's oRPC handler writes when a procedure fails the same way. */
-async function nodeFailure(handler) {
-  const rpc = new RPCHandler(os.router({ x: handler }));
-  const { response } = await rpc.handle(
-    new Request("http://127.0.0.1/rpc/x", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    }),
-    { prefix: "/rpc" },
-  );
-  return { status: response.status, body: await response.text() };
-}
-
-const unauthorized = await nodeFailure(
-  os.use(
-    os.middleware(async () => {
+const unauthorized = await nodeCall(
+  nodeApp({
+    requestSession: async () => null,
+    handler: () => {
       throw new ORPCError("UNAUTHORIZED");
-    }),
-  ).handler(() => ({})),
-);
-const outage = await nodeFailure(
-  os.handler(() => {
-    throw new ORPCError("SERVICE_UNAVAILABLE");
+    },
   }),
 );
-const internal = await nodeFailure(
-  os.handler(() => {
-    throw new Error("synthetic failure");
+// Node's session lookup fails outside oRPC, so Hono answers plain text for a sidecar/DB outage.
+const outage = await nodeCall(
+  nodeApp({
+    requestSession: async () => {
+      throw Object.assign(new Error("Can't reach database server at db:5432"), {
+        code: "P1001",
+      });
+    },
+    handler: () => MCP_SOURCE_PRESETS,
+  }),
+);
+const internal = await nodeCall(
+  nodeApp({
+    requestSession: actorSession,
+    handler: () => {
+      throw new Error("synthetic failure");
+    },
   }),
 );
 
@@ -129,10 +175,7 @@ function deferredReply(status, body, headers = {}, delay = 0) {
 async function startStub() {
   let current = deferredReply(200, actorBody, {
     "x-rakazo-build": "20261022093015",
-    "set-cookie": [
-      "session_token=one; Path=/; HttpOnly",
-      "session_data=two; Path=/; HttpOnly",
-    ],
+    "set-cookie": ["session_token=one; Path=/; HttpOnly", "session_data=two; Path=/; HttpOnly"],
   });
   const seen = [];
   const server = http.createServer((request, response) => {
@@ -267,6 +310,15 @@ function assertJson(reply, status, expected) {
   assert.equal(reply.body.toString("utf8"), expected);
 }
 
+/** Node's Hono answer when the session lookup fails outside oRPC. */
+function assertTextOutage(reply, expected) {
+  assert.equal(reply.status, expected.status);
+  assert.equal(reply.headers["content-type"], expected.contentType);
+  assert.equal(reply.headers["cache-control"], "no-store");
+  assert.equal(reply.headers["retry-after"], expected.retryAfter);
+  assert.equal(reply.body.toString("utf8"), expected.body);
+}
+
 test("Rust serves Node's exact success bytes and refusal envelopes", {
   timeout: 60_000,
 }, async (t) => {
@@ -325,17 +377,15 @@ test("Rust serves Node's exact success bytes and refusal envelopes", {
 
   stub.set(deferredReply(503, '{"refusal":"outage"}', { "retry-after": "5" }));
   const unavailable = await request(rust.url, { headers: { origin } });
-  assertJson(unavailable, outage.status, outage.body);
-  assert.equal(unavailable.headers["retry-after"], "5");
+  assertTextOutage(unavailable, outage);
 
   stub.set(deferredReply(200, "not json"));
   const malformed = await request(rust.url, { headers: { origin } });
-  assertJson(malformed, outage.status, outage.body);
-  assert.equal(malformed.headers["retry-after"], "5");
+  assertTextOutage(malformed, outage);
 
   stub.set(deferredReply(200, "x".repeat(70 * 1024)));
   const oversized = await request(rust.url, { headers: { origin } });
-  assertJson(oversized, outage.status, outage.body);
+  assertTextOutage(oversized, outage);
 
   stub.set(deferredReply(200, actorBody));
   const tooLarge = await request(rust.url, {
@@ -350,10 +400,20 @@ test("Rust serves Node's exact success bytes and refusal envelopes", {
 
   await stub.close();
   const refused = await request(rust.url, { headers: { origin } });
-  assertJson(refused, outage.status, outage.body);
-  assert.equal(refused.headers["retry-after"], "5");
+  assertTextOutage(refused, outage);
 
-  for (const reply of [actor, anonymous, refusedOrigin, update, failed, unavailable, malformed, oversized, tooLarge, refused]) {
+  for (const reply of [
+    actor,
+    anonymous,
+    refusedOrigin,
+    update,
+    failed,
+    unavailable,
+    malformed,
+    oversized,
+    tooLarge,
+    refused,
+  ]) {
     assert.equal(reply.body.toString("utf8").includes(token), false);
   }
 });

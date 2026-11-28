@@ -69,7 +69,7 @@ Add `apps/api/scripts/availability-set-parity.test.mjs`:
 - Run the repository migrations.
 - Seed two users, multiple spaces, all three kinds, `allSpaces` rows, availability rows, secrets, and a plugin with child skills and servers.
 - For each case, run Node's real `setAvailability` against a fresh clone/schema and the Rust route/binary against another, then compare the returned JSON and the resulting rows in `agent_skills`, `mcp_servers`, `capability_installs`, the three availability tables, and `secrets`.
-- Cases: move home space; the actor-space home branch with duplicate and reordered ids; add a second space; switch to allSpaces; remove the home space and move to another; same availability no-op; name collision in an overlapping space; the same name in a non-overlapping space; skill case-insensitive collision; `_` and `%` name patterns; MCP slug collision and an exact slug in a non-overlapping space; plugin cascade with child skill and child server name collisions; secret moved to account scope and back; non-member space; invisible item; second user cannot mutate the first user's item; and the missing, mixed-case, and `application/json-patch+json` content types.
+- Cases: move home space; the actor-space home branch with duplicate and reordered ids; add a second space; switch to allSpaces; remove the home space and move to another; same availability no-op; name collision in an overlapping space; the same name in a non-overlapping space; skill case-insensitive collision; `_`, `%`, and `\` name patterns; MCP slug collision and an exact slug in a non-overlapping space; plugin cascade with child skill and child server name collisions; secret moved to account scope and back; non-member space; invisible item; second user cannot mutate the first user's item; and the missing, empty, mixed-case, and `application/json-patch+json` content types.
 - Capture handler and session outages through the real Hono app (`mountRpcRoute` and `handleHttpError`) and compare status, content type, body, and `Retry-After`.
 - Skip clearly without a local database; never touch a non-local database.
 
@@ -108,6 +108,13 @@ Add `apps/api/scripts/availability-set-parity.test.mjs`:
 - Skill names now use `ILIKE` with the raw parameter, so `_`, `%`, and `\` are patterns exactly as Prisma's insensitive mode sends them.
 - Parity fixtures now use the same name for the overlapping and non-overlapping skill checks, add an exact non-overlapping MCP slug, add `_` and `%` name cases, and add the actor-space home branch with duplicate and reordered space ids.
 - A CI job (`rust-api-postgres`) in both workflow copies migrates a service-backed Postgres with a runtime login, builds the release binary, and runs both Node parity scripts and the real-PostgreSQL write tests on pull requests and main. It does not run the manual topology gate.
+
+## Round 3 (2026-11-28)
+
+- Added the backslash ILIKE proof: an existing `ab` and a moved `a\b` in an overlapping space conflict through both Node's Prisma filter and the Rust `ILIKE` with the raw parameter.
+- An empty `Content-Type` header value is now JSON, matching oRPC's `!contentType` check; a unit test and a parity case cover it.
+- Known difference: oRPC parses `multipart/form-data` into a `FormData` body, while Rust treats it as no input. The contract input is a JSON object, and no client sends a multipart envelope to `availability.set`; the web, desktop, mobile and script callers all send `application/json`. Revisit only if a real caller starts sending multipart.
+- The presets parity script now captures the real Hono route and expects Hono's plain-text 503 for session outages; it runs in the `rust-api-postgres` CI job after the release build.
 
 ## Verification
 

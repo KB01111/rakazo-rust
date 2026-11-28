@@ -400,6 +400,8 @@ jobs:
         run: rustup toolchain install 1.100.0 --profile minimal
       - name: Build release
         run: cargo build --manifest-path rust/api/Cargo.toml --release --locked
+      - name: Node presets parity
+        run: node --import=tsx --test apps/api/scripts/auth-presets-parity.test.mjs
       - name: Node availability parity
         run: node --import=tsx --test apps/api/scripts/availability-parity.test.mjs
       - name: Node availability-set parity

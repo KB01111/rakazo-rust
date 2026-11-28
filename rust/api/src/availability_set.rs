@@ -381,12 +381,13 @@ impl Decoded {
 }
 
 fn decode_body(content_type: Option<&axum::http::HeaderValue>, body: &[u8]) -> Decoded {
-    // oRPC treats a missing Content-Type as JSON and checks the prefix case-sensitively. Other
-    // media types become a string, FormData, or a File, none of which is an RPC envelope.
+    // oRPC treats a missing or empty Content-Type as JSON (`!contentType`) and checks the prefix
+    // case-sensitively. Other media types become a string, FormData, or a File, none of which is
+    // an RPC envelope.
     let json = content_type.is_none_or(|value| {
         value
             .to_str()
-            .is_ok_and(|value| value.starts_with("application/json"))
+            .is_ok_and(|value| value.is_empty() || value.starts_with("application/json"))
     });
     if !json || body.is_empty() {
         return Decoded::Missing;
@@ -1243,6 +1244,11 @@ mod tests {
         assert!(matches!(
             decode_body(Some(&mixed), br#"{"json":{}}"#),
             Decoded::Missing
+        ));
+        let empty = HeaderValue::from_static("");
+        assert!(matches!(
+            decode_body(Some(&empty), br#"{"json":{}}"#),
+            Decoded::Input(_)
         ));
     }
 

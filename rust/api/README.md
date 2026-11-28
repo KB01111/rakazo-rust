@@ -98,7 +98,7 @@ node --import=tsx --test apps/api/scripts/auth-presets-parity.test.mjs
 ```
 
 It starts a stub auth sidecar and the release binary, then compares the success body with Node's
-real `capabilities.sourcePresets` envelope and pins the 401, 403, 413, 426, 500, and 503 bodies.
+real `capabilities.sourcePresets` envelope through the real Hono RPC route and pins the 401, 403, 413, 426, and 500 bodies plus Hono's plain-text 503 for a session outage.
 
 ## Limits
 

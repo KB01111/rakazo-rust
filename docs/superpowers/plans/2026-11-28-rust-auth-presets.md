@@ -111,3 +111,10 @@ git diff --check
 ```
 
 Update `rust/MAP.md`, `rust/HANDOFF.md`, and the plan. Commit only intended files. Do not push. Return status, commit SHA, test summary, and concerns.
+
+## Round 2 (2026-11-28)
+
+- A sidecar/session 503, malformed reply, oversized reply, timeout, or refused connection is outside oRPC in Node, so Hono's `handleHttpError` answers `text/plain; charset=UTF-8` `Service Unavailable` with `Retry-After: 5`. The Rust route now returns that through the shared `rpc::refusal` instead of the oRPC JSON 503.
+- The sidecar's own 500 stays Node's JSON 500 envelope.
+- `apps/api/scripts/auth-presets-parity.test.mjs` now captures success, 401, the session outage, and the internal failure through a real Hono app with `mountRpcRoute`, `handleHttpError`, request logging, CORS, and the no-store middleware. It compares the text outage status, content type, body, `Retry-After`, and no-store headers.
+- The same script runs in the `rust-api-postgres` CI job after the release build; it needs the binary and Node but no database.
