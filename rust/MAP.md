@@ -18,7 +18,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 
 ## Decision index
 
-- ADR-001 through ADR-018: see `DECISIONS.md`.
+- ADR-001 through ADR-019: see `DECISIONS.md`.
 - Port rules: see `RULES.md`.
 - Domain names: see `GLOSSARY.md`.
 - Research: see `research/`.
@@ -86,7 +86,7 @@ A Rust-owned product runtime that preserves existing behavior and contracts, wit
 | API routes and RPC | open | Route-by-route after edge and auth gates. |
 | Worker and task executors | open | Preserve direct start plus durable backup. |
 | Web server and static/PWA policy | open | Service worker remains browser JavaScript. |
-| Supervisor, updater, and CLIs | open | Platform and artifact contracts remain exact. |
+| Supervisor, updater, and CLIs | open | Platform and artifact contracts remain exact. Self-update URL/official-repo validation stays TypeScript under ADR-019; only branch, commit, and porcelain are future candidates. |
 
 ### Wave 6: UI and native integration
 

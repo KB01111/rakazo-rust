@@ -179,3 +179,13 @@ Context: Blind-index tokens are produced from Unicode property and case tables. 
 Decision: Keep `searchTerms`, `searchTokens`, and `querySearchTokens` in TypeScript. Before a Rust or replacement token generator ships, store a token/Unicode version and add a rewrite path, or pin the replacement to the exact canonical data version.
 
 Consequences: A token generator is not a portable leaf until its data version is part of the persisted contract. A proof may still be written for research, but it cannot replace the writer.
+
+## ADR-019: Keep the updater URL and git validators in TypeScript
+
+Status: accepted (2026-11-28)
+
+Context: `self-update.ts` is cold code whose value is exact WHATWG URL and JavaScript string semantics on the argv-injection boundary. The official-repository list moves, `isOfficialRepoUrl` embeds it, and the supervisor helpers have no production caller.
+
+Decision: Keep repository URL parsing, identity, official detection, constants, and supervisor helpers in TypeScript. A future port may take only branch, commit, and porcelain validation with an explicit JavaScript-whitespace deny set and UTF-16 lengths.
+
+Consequences: The updater keeps one source of truth for security-sensitive validation until the updater process itself moves to Rust.

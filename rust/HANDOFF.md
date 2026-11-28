@@ -14,6 +14,7 @@ Updated: 2026-11-28
 - Third unit: `rust/units/api-message-search` is correctness-proven through a typed binary page call. Every measured caller batch is still slower than TypeScript, so the crate stays disabled and API packaging is unchanged.
 - Content crypto primitive: `rust/units/content-crypto` proves the `rkz1` text AEAD, local space-key wrap formats, and the `RKZA\x01` artifact stream against TypeScript in both directions. It is proof-only: no production import, bridge, caller, benchmark, artifact store, or database change.
 - Blind-index tokens: kept in TypeScript. Node 24.15 uses Unicode 17, Rust 1.100 uses Unicode 18, and stored tokens carry no Unicode or token-format version. See `research/blind-index.md` and ADR-018.
+- Self-update validator: kept in TypeScript. WHATWG URL behavior, the moving official-repo list, and argv-injection string rules stay one source of truth. See `research/self-update.md` and ADR-019.
 - Wave 0 edge: `rust/edge` is a transport-only HTTP/1.1 proxy with 81 native tests on Windows and 82 on Unix, 6 Node parity cases, a mechanical no-buffering check, Docker and topology wiring. A live API/PostgreSQL proof passed signup cookies, RPC, SSE, ZIP export, device WebSocket, revocation, and normalized internal denial through the edge. It has no production traffic path; Caddy remains the public TLS/HTTP2 terminator.
 
 ## First-unit evidence
