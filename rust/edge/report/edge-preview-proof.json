@@ -4,7 +4,7 @@
   "date": "2026-11-28",
   "previewOrigin": "http://127.0.0.1:3200",
   "previewPort": 3200,
-  "composeProject": "rakazo-edge-preview-86600-mx0f1mel",
+  "composeProject": "rakazo-edge-preview-87460-mx0g57dh",
   "stack": [
     "infra/compose/docker-compose.topology.yml",
     "infra/compose/docker-compose.edge-preview.yml"
@@ -26,8 +26,8 @@
       "addressHeldToForceRestoreChange": false
     },
     "apiRestartedAfterEveryEdgeRecreate": true,
-    "caddyRefresh": "Caddy's dynamic upstream re-resolved the edge within one second; the Caddy container ID stayed unchanged",
-    "trustedProxyRefresh": "The API was restarted after each edge recreate so its caddy/edge hostname cache resolved the current address. A production rollback that changes the edge address needs the 30-second trusted-proxy refresh or an API restart; Caddy itself refreshes within one second. The route-file switch still needs no image rebuild or Caddy rewrite.",
+    "caddyRefresh": "Caddy's dynamic upstream is configured with `refresh 1s`; the proof observed successful requests after the edge address changed, and the Caddy container ID stayed unchanged",
+    "trustedProxyRefresh": "The API was restarted after each edge recreate so its caddy/edge hostname cache resolved the current address. A production rollback that changes the edge address needs the 30-second trusted-proxy refresh or an API restart. Caddy is configured with `refresh 1s`; the proof observed successful requests after the address changed without recreating the Caddy container. The route-file switch still needs no image rebuild or Caddy rewrite.",
     "nodeOwned": {
       "health": "node",
       "claims": "node",
@@ -216,8 +216,8 @@
           "transport": "Caddy flush_interval -1"
         },
         "export": {
-          "bytes": 763,
-          "directNodeBytes": 763,
+          "bytes": 762,
+          "directNodeBytes": 762,
           "entries": 2,
           "entryCountsEqual": true,
           "payloadsEqual": true,
@@ -267,10 +267,10 @@
         }
       },
       "canaries": {
-        "cookie": "preview-canary-cookie-61a5796b8225b2b7",
-        "authorization": "preview-canary-auth-ef272fc55f6d2faf",
-        "referer": "preview-canary-referer-c3eb18d8a9ee9f1b",
-        "uri": "preview-canary-uri-f05afcfa3bcf3e00"
+        "cookie": "preview-canary-cookie-9eecf23f56e1adbe",
+        "authorization": "preview-canary-auth-9af34f84b048a93d",
+        "referer": "preview-canary-referer-f312095bec7764cb",
+        "uri": "preview-canary-uri-c6209c4289fbcc1d"
       },
       "ok": true
     },
@@ -384,8 +384,8 @@
           "transport": "Caddy flush_interval -1"
         },
         "export": {
-          "bytes": 764,
-          "directNodeBytes": 764,
+          "bytes": 762,
+          "directNodeBytes": 763,
           "entries": 2,
           "entryCountsEqual": true,
           "payloadsEqual": true,
@@ -435,10 +435,10 @@
         }
       },
       "canaries": {
-        "cookie": "preview-canary-cookie-0c60d2c0f45e17db",
-        "authorization": "preview-canary-auth-ef0b567d8a9ee92d",
-        "referer": "preview-canary-referer-20af95c676c6a244",
-        "uri": "preview-canary-uri-d028bf7f9344d5f9"
+        "cookie": "preview-canary-cookie-9b8b2e1d4608e10f",
+        "authorization": "preview-canary-auth-cad6bf41130c2450",
+        "referer": "preview-canary-referer-8d8f966fbd15beca",
+        "uri": "preview-canary-uri-9fb26a4abfaf1d72"
       },
       "ok": true
     },

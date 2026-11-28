@@ -7,10 +7,12 @@
 // PREVIEW_SCOPE is `full` or `quick` (health, claims, signup, presets only).
 //
 // The script talks to Caddy, and directly to Node and the Rust health service only to compare
-// replies. It uses synthetic data, never prints the session cookie or the device bearer token, and
-// reports only redaction canaries (safe synthetic strings) for the access-log check.
+// replies. It uses synthetic data, keeps emails, user and space ids, session cookies, device
+// tokens, and export tokens out of its report and error messages, reports identity checks only as
+// booleans, and reports only redaction canaries (safe synthetic strings) for the access-log check.
 import { randomBytes } from "node:crypto";
 import {
+  compareZipArchives,
   createCookieJar,
   createEventQueue,
   delay,
@@ -18,7 +20,6 @@ import {
   httpUpgrade,
   pingPong,
   pumpSse,
-  readZipEntries,
 } from "./edge-proof-helpers.mjs";
 import { cookieNames, proveSourcePresets } from "./topology-presets.mjs";
 
@@ -95,20 +96,14 @@ async function waitForPreview() {
 }
 
 async function rpcAt(base, procedure, input, headers = {}) {
-  const { response, text, json } = await postTo(
+  const { response, json } = await postTo(
     base,
     `/rpc/${procedure}`,
     input === undefined ? {} : { json: input },
     { origin: ORIGIN, cookie: cookieHeader(), ...headers },
   );
-  assert(
-    response.status === 200,
-    `rpc ${procedure} answered ${response.status}: ${text.slice(0, 500)}`,
-  );
-  assert(
-    json && Object.hasOwn(json, "json"),
-    `rpc ${procedure} reply is not {json}: ${text.slice(0, 500)}`,
-  );
+  assert(response.status === 200, `POST /rpc/${procedure} answered ${response.status}`);
+  assert(json && Object.hasOwn(json, "json"), `POST /rpc/${procedure} did not reply with {json}`);
   return json.json;
 }
 
@@ -334,10 +329,7 @@ async function proveSignup(report) {
     { email, password: "password12", name: "Edge Preview" },
     { origin: ORIGIN },
   );
-  assert(
-    signup.response.status === 200,
-    `signup answered ${signup.response.status}: ${signup.text.slice(0, 500)}`,
-  );
+  assert(signup.response.status === 200, `signup answered ${signup.response.status}`);
   assert(signup.setCookies.length >= 2, "signup returned fewer than two Set-Cookie headers");
   const sessionCookie = signup.setCookies.find((value) =>
     /^(?:__Secure-)?better-auth\.session_token=/.test(value),
@@ -440,9 +432,7 @@ async function proveStream(report, space) {
     clearTimeout(headerTimer);
   }
   if (stream.status !== 200) {
-    throw new Error(
-      `notifications/subscribe answered ${stream.status}: ${(await stream.text()).slice(0, 500)}`,
-    );
+    throw new Error(`POST /rpc/notifications/subscribe answered ${stream.status}`);
   }
   assert(
     (stream.headers.get("content-type") ?? "").startsWith("text/event-stream"),
@@ -503,29 +493,16 @@ async function proveStream(report, space) {
   };
 }
 
-/** JSON with object keys sorted, so two exports compare independently of property order. */
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
-/** The manifest is the one entry that cannot be byte-equal: each export stamps its own time. */
-function manifestWithoutExportedAt(entry) {
-  const manifest = JSON.parse(entry.body.toString("utf8"));
-  const { exportedAt: _exportedAt, ...rest } = manifest;
-  return stableJson(rest);
-}
-
 async function downloadExport(base, token) {
-  const response = await fetch(`${base}/api/account/export?token=${encodeURIComponent(token)}`, {
-    redirect: "manual",
-  });
+  let response;
+  try {
+    response = await fetch(`${base}/api/account/export?token=${encodeURIComponent(token)}`, {
+      redirect: "manual",
+    });
+  } catch {
+    // The URL carries the one-time export token, so a network failure must not echo it.
+    throw new Error(`account export from ${new URL(base).host} could not be reached`);
+  }
   assert(
     response.status === 200,
     `account export from ${new URL(base).host} answered ${response.status}`,
@@ -547,7 +524,7 @@ async function proveExport(report, space) {
   );
   assert(
     confirmation.response.status === 200 && confirmation.json?.success === true,
-    `confirm-identity answered ${confirmation.response.status}: ${confirmation.text.slice(0, 500)}`,
+    `confirm-identity answered ${confirmation.response.status}`,
   );
   const exported = await rpc("export/accountToken", undefined, space);
   assert(
@@ -571,8 +548,6 @@ async function proveExport(report, space) {
     "export is not a zip",
   );
   assert(bytes.includes(Buffer.from("manifest.json")), "zip has no manifest.json");
-  const entries = readZipEntries(bytes);
-  assert(entries.length > 0, `zip central directory has ${entries.length} entries`);
 
   // The same session cookie and Origin against the direct Node port must produce the same payload.
   const directExport = await rpcAt(API, "export/accountToken", undefined, space);
@@ -581,38 +556,28 @@ async function proveExport(report, space) {
     "direct Node export/accountToken returned no token",
   );
   const directArchive = await downloadExport(API, directExport.token);
-  const directEntries = readZipEntries(directArchive.bytes);
+  const comparison = compareZipArchives(bytes, directArchive.bytes);
   assert(
-    entries.length === directEntries.length,
-    `Caddy archive has ${entries.length} entries; direct Node has ${directEntries.length}`,
+    comparison.entryCountsEqual,
+    `Caddy archive has ${comparison.entries} entries; direct Node has ${comparison.otherEntries}`,
   );
-  const caddyByName = new Map(entries.map((entry) => [entry.name, entry]));
-  let payloadsCompared = 0;
-  for (const [index, direct] of directEntries.entries()) {
-    const caddy = caddyByName.get(direct.name);
-    assert(caddy, `direct Node archive entry ${index} is missing from the Caddy archive`);
-    if (direct.name === "manifest.json") {
-      assert(
-        manifestWithoutExportedAt(direct) === manifestWithoutExportedAt(caddy),
-        "the manifests differ beyond exportedAt",
-      );
-      continue;
-    }
-    assert(
-      direct.crc32 === caddy.crc32 && direct.uncompressedSize === caddy.uncompressedSize,
-      `direct Node archive entry ${index} differs in size or CRC32`,
-    );
-    assert(direct.body.equals(caddy.body), `direct Node archive entry ${index} differs from Caddy`);
-    payloadsCompared += 1;
-  }
+  assert(comparison.problem === undefined, comparison.problem);
+  assert(comparison.payloadsEqual, "the archive payloads differ");
+  assert(comparison.manifestEqualIgnoringExportedAt, "the manifests differ beyond exportedAt");
+  // A manifest-only or payload-less archive has nothing to compare; reject it even when both sides
+  // match, or the parity claim would be vacuous.
+  assert(
+    comparison.payloadEntriesCompared > 0,
+    "the archives have no non-manifest entries to compare; a manifest-only export is not proven",
+  );
   report.steps.export = {
     bytes: bytes.length,
     directNodeBytes: directArchive.bytes.length,
-    entries: entries.length,
-    entryCountsEqual: true,
-    payloadsEqual: true,
-    payloadEntriesCompared: payloadsCompared,
-    manifestEqualIgnoringExportedAt: true,
+    entries: comparison.entries,
+    entryCountsEqual: comparison.entryCountsEqual,
+    payloadsEqual: comparison.payloadsEqual,
+    payloadEntriesCompared: comparison.payloadEntriesCompared,
+    manifestEqualIgnoringExportedAt: comparison.manifestEqualIgnoringExportedAt,
     type,
     disposition,
   };
@@ -625,10 +590,7 @@ async function proveDevice(report, userId) {
     { name: "Edge Preview", platform: "linux" },
     { origin: ORIGIN, cookie: cookieHeader() },
   );
-  assert(
-    pair.response.status === 201,
-    `device pair answered ${pair.response.status}: ${pair.text.slice(0, 500)}`,
-  );
+  assert(pair.response.status === 201, `device pair answered ${pair.response.status}`);
   assert(pair.json && pair.json.userId === userId, "device pair returned another user");
   assert(/^[a-f0-9]{64}$/.test(pair.json.token), "device token is not 64 hex");
   const device = pair.json;
@@ -736,10 +698,7 @@ async function proveDevice(report, userId) {
 async function proveRevocation(report, device) {
   mark("signout");
   const signOut = await post("/api/auth/sign-out", {}, { origin: ORIGIN, cookie: cookieHeader() });
-  assert(
-    signOut.response.status === 200,
-    `sign-out answered ${signOut.response.status}: ${signOut.text.slice(0, 500)}`,
-  );
+  assert(signOut.response.status === 200, `sign-out answered ${signOut.response.status}`);
   let revoked;
   for (let attempt = 0; attempt < 15; attempt += 1) {
     revoked = await httpUpgrade(PREVIEW, "/api/devices/connect", {
@@ -780,7 +739,7 @@ async function proveRateLimit(report) {
     statuses.push(attempt.response.status);
     assert(
       attempt.response.status === 401,
-      `spoofed sign-in attempt ${index + 1} answered ${attempt.response.status}: ${attempt.text.slice(0, 300)}`,
+      `spoofed sign-in attempt ${index + 1} answered ${attempt.response.status}, expected 401`,
     );
   }
   const finalSpoof = "203.0.113.250";
@@ -795,7 +754,7 @@ async function proveRateLimit(report) {
     blocked.response.status === 429,
     `the eleventh spoofed sign-in answered ${blocked.response.status}, expected 429`,
   );
-  assert(/too many requests/i.test(blocked.text), `the 429 body is ${blocked.text.slice(0, 300)}`);
+  assert(/too many requests/i.test(blocked.text), "the 429 reply is not a rate-limit error");
   assert(blocked.response.headers.get("x-retry-after"), "the 429 reply carries no X-Retry-After");
   report.steps.rateLimit = {
     attempts: statuses.length,

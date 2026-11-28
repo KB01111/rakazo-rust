@@ -215,32 +215,42 @@ function proveClientIdentityControls(compose: Compose, origin: string) {
     '  headers: { "content-type": "application/json", origin, "x-forwarded-for": "203.0.113.77" },',
     '  body: JSON.stringify({ email: "second-caddy-client@rakazo.test", password: "definitely-not-the-password" }),',
     "}).then(async (response) => {",
-    "  const text = await response.text();",
-    "  process.stdout.write(JSON.stringify({ status: response.status, text: text.slice(0, 200) }));",
+    "  await response.arrayBuffer();",
+    "  process.stdout.write(JSON.stringify({ status: response.status }));",
     "  process.exit(0);",
     "}).catch((error) => { console.error(error); process.exit(1); });",
   ].join("\n");
   const second = JSON.parse(
     compose(["exec", "-T", "api", "node", "-e", secondScript], true, 60_000),
-  ) as { status: number; text: string };
+  ) as { status: number };
   assert(
     second.status === 401,
-    `a second Caddy client answered ${second.status}, expected an unblocked 401: ${second.text}`,
+    `a second Caddy client answered ${second.status}, expected an unblocked 401`,
   );
   return { direct, second };
 }
 
 let addressHolder: string | undefined;
 
-function removeAddressHolder() {
-  if (!addressHolder) return;
+/**
+ * Removes the temporary address holder. Returns true when no holder remains. "No such container"
+ * counts as gone because the holder may never have started; any other failure keeps the name so the
+ * gate cannot exit successfully with a live holder.
+ */
+function removeAddressHolder(): boolean {
+  if (!addressHolder) return true;
   const name = addressHolder;
-  addressHolder = undefined;
   try {
     docker(["rm", "--force", name]);
-  } catch {
-    // A failed run may already have removed it, or it never started.
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    if (!/no such container/i.test(detail)) {
+      console.error(`edge preview cleanup: ${name} is still running: ${detail}`);
+      return false;
+    }
   }
+  addressHolder = undefined;
+  return true;
 }
 
 /**
@@ -275,6 +285,7 @@ function recreateEdge(
 
   const holder = `${project}-edge-address-holder`;
   addressHolder = holder;
+  let holderRemoved = true;
   try {
     compose(["rm", "--stop", "--force", "edge"], false, 120_000);
     docker([
@@ -301,8 +312,9 @@ function recreateEdge(
       `the edge kept its address ${previous} even with that address held`,
     );
   } finally {
-    removeAddressHolder();
+    holderRemoved = removeAddressHolder();
   }
+  assert(holderRemoved, "the temporary edge address holder could not be removed");
   return { previous, current, forced: true };
 }
 
@@ -388,8 +400,10 @@ async function main() {
       "the RPC identity checks did not pass",
     );
     assert(
-      onReport.steps.export?.entryCountsEqual === true && onReport.steps.export?.payloadsEqual,
-      "the Caddy archive did not match the direct Node archive",
+      onReport.steps.export?.entryCountsEqual === true &&
+        onReport.steps.export?.payloadsEqual === true &&
+        (onReport.steps.export?.payloadEntriesCompared ?? 0) > 0,
+      "the Caddy archive did not match the direct Node archive, or had no payload entries",
     );
     assertAccessLogRedacted(
       compose(["logs", "--no-color", "caddy"], true),
@@ -486,9 +500,9 @@ async function main() {
         },
         apiRestartedAfterEveryEdgeRecreate: true,
         caddyRefresh:
-          "Caddy's dynamic upstream re-resolved the edge within one second; the Caddy container ID stayed unchanged",
+          "Caddy's dynamic upstream is configured with `refresh 1s`; the proof observed successful requests after the edge address changed, and the Caddy container ID stayed unchanged",
         trustedProxyRefresh:
-          "The API was restarted after each edge recreate so its caddy/edge hostname cache resolved the current address. A production rollback that changes the edge address needs the 30-second trusted-proxy refresh or an API restart; Caddy itself refreshes within one second. The route-file switch still needs no image rebuild or Caddy rewrite.",
+          "The API was restarted after each edge recreate so its caddy/edge hostname cache resolved the current address. A production rollback that changes the edge address needs the 30-second trusted-proxy refresh or an API restart. Caddy is configured with `refresh 1s`; the proof observed successful requests after the address changed without recreating the Caddy container. The route-file switch still needs no image rebuild or Caddy rewrite.",
         nodeOwned: {
           health: rollbackReport.steps.health?.ownedBy,
           claims: rollbackReport.steps.claims?.ownedBy,
@@ -552,7 +566,7 @@ async function main() {
     }
     throw error;
   } finally {
-    removeAddressHolder();
+    if (!removeAddressHolder()) cleanupFailed = true;
     if (!removeManagedComputers(compose, project)) cleanupFailed = true;
     try {
       compose(["down", "--volumes", "--remove-orphans"]);

@@ -325,3 +325,75 @@ export function readZipEntries(bytes) {
   }
   return entries;
 }
+
+/** JSON with object keys sorted, so two exports compare independently of property order. */
+function stableJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** The manifest is the one entry that cannot be byte-equal: each export stamps its own time. */
+function manifestWithoutExportedAt(entry) {
+  const manifest = JSON.parse(entry.body.toString("utf8"));
+  const { exportedAt: _exportedAt, ...rest } = manifest;
+  return stableJson(rest);
+}
+
+/**
+ * Compares two account-export archives by entry name. Every non-manifest entry must match in
+ * uncompressed bytes, central-directory CRC32, and size; the manifest may differ only in
+ * `exportedAt`. `problem` names the first mismatch by index, never by entry name, because export
+ * names contain account or space ids.
+ */
+export function compareZipArchives(leftBytes, rightBytes) {
+  const left = readZipEntries(leftBytes);
+  const right = readZipEntries(rightBytes);
+  const leftByName = new Map(left.map((entry) => [entry.name, entry]));
+  const leftManifest = left.find((entry) => entry.name === "manifest.json");
+  const rightManifest = right.find((entry) => entry.name === "manifest.json");
+  let problem;
+  let payloadsEqual = true;
+  let manifestEqualIgnoringExportedAt = true;
+  let payloadEntriesCompared = 0;
+  if (!leftManifest || !rightManifest) {
+    manifestEqualIgnoringExportedAt = false;
+    problem = "an archive has no manifest.json";
+  } else if (manifestWithoutExportedAt(leftManifest) !== manifestWithoutExportedAt(rightManifest)) {
+    manifestEqualIgnoringExportedAt = false;
+    problem = "the manifests differ beyond exportedAt";
+  }
+  for (const [index, entry] of right.entries()) {
+    const other = leftByName.get(entry.name);
+    if (!other) {
+      payloadsEqual = false;
+      problem ??= `direct Node archive entry ${index} is missing from the Caddy archive`;
+      continue;
+    }
+    if (entry.name === "manifest.json") continue;
+    payloadEntriesCompared += 1;
+    if (entry.crc32 !== other.crc32 || entry.uncompressedSize !== other.uncompressedSize) {
+      payloadsEqual = false;
+      problem ??= `direct Node archive entry ${index} differs in size or CRC32`;
+      continue;
+    }
+    if (!entry.body.equals(other.body)) {
+      payloadsEqual = false;
+      problem ??= `direct Node archive entry ${index} differs from Caddy`;
+    }
+  }
+  return {
+    entries: left.length,
+    otherEntries: right.length,
+    entryCountsEqual: left.length === right.length,
+    payloadEntriesCompared,
+    payloadsEqual,
+    manifestEqualIgnoringExportedAt,
+    problem,
+  };
+}

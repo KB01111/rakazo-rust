@@ -168,7 +168,7 @@ jobs:
         if: steps.areas.outputs.all_packages != 'false'
         run: node --test .github/scripts/app-store-review.test.mjs
       - name: Script tests
-        run: node --test scripts/lazy-vendors.test.mjs scripts/checks/*.test.mjs scripts/release/*.test.mjs scripts/exploratory-qa/*.test.mjs
+        run: node --test scripts/lazy-vendors.test.mjs scripts/edge/edge-proof-helpers.test.mjs scripts/checks/*.test.mjs scripts/release/*.test.mjs scripts/exploratory-qa/*.test.mjs
 
   # The API edge is a standalone Rust package with no Postgres dependency. Its Node parity script
   # runs the release binary against node:http fixtures.
