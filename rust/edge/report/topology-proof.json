@@ -71,11 +71,16 @@
           "edgeReadyBody": "{\"ok\":true,\"degraded\":false}",
           "headHealth": 200,
           "headReady": 200,
+          "headHealthRust": true,
+          "headReadyRust": true,
           "directNodeHealth": 200,
           "directNodeReady": 200,
+          "directNodeHeadHealth": 200,
+          "directNodeHeadReady": 200,
           "queryFallbackToNode": 200,
           "nodeOnlyFallback": 426,
-          "routedToRust": true
+          "routedToRust": true,
+          "routedToRustBy": "access-control-allow-origin absent on edge and present on direct Node"
         },
         "signup": {
           "status": 200,
@@ -88,7 +93,7 @@
           "status": 200
         },
         "stream": {
-          "firstFrameMs": 0,
+          "firstFrameMs": 1,
           "initialTypes": [
             "artifacts",
             "computerUpdates",
@@ -105,7 +110,7 @@
           "afterAbort": 200
         },
         "export": {
-          "bytes": 763,
+          "bytes": 761,
           "entries": 2,
           "contentType": "application/zip",
           "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""

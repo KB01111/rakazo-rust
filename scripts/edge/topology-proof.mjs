@@ -327,6 +327,15 @@ async function main() {
   assert(directHealthBody === '{"ok":true}', `direct Node /health body is ${directHealthBody}`);
   const nodeCors = directHealth.headers.get("access-control-allow-origin");
   assert(nodeCors === ORIGIN, `direct Node /health CORS is ${nodeCors}`);
+  const directHealthHead = await fetch(`${API}/health`, { method: "HEAD", ...crossOrigin });
+  assert(
+    directHealthHead.status === 200,
+    `direct Node HEAD /health answered ${directHealthHead.status}`,
+  );
+  assert(
+    directHealthHead.headers.get("access-control-allow-origin") === ORIGIN,
+    `direct Node HEAD /health CORS is ${directHealthHead.headers.get("access-control-allow-origin")}`,
+  );
 
   const edgeHealth = await fetch(`${EDGE}/health`, crossOrigin);
   const edgeHealthBody = await edgeHealth.text();
@@ -347,10 +356,29 @@ async function main() {
     healthHead.headers.get("content-type") === "application/json",
     `edge HEAD /health content-type is ${healthHead.headers.get("content-type")}`,
   );
+  // Direct Node HEAD /health carries CORS too, so its absence proves this HEAD reached Rust.
+  assert(
+    healthHead.headers.get("access-control-allow-origin") === null,
+    "edge HEAD /health carries Node CORS headers; it did not reach the Rust service",
+  );
 
   const directReady = await fetch(`${API}/ready`, crossOrigin);
   const directReadyBody = await directReady.text();
   assert(directReady.status === 200, `direct Node /ready answered ${directReady.status}`);
+  assert(
+    directReady.headers.get("access-control-allow-origin") === ORIGIN,
+    `direct Node /ready CORS is ${directReady.headers.get("access-control-allow-origin")}`,
+  );
+  const directReadyHead = await fetch(`${API}/ready`, { method: "HEAD", ...crossOrigin });
+  assert(
+    directReadyHead.status === 200,
+    `direct Node HEAD /ready answered ${directReadyHead.status}`,
+  );
+  assert(
+    directReadyHead.headers.get("access-control-allow-origin") === ORIGIN,
+    `direct Node HEAD /ready CORS is ${directReadyHead.headers.get("access-control-allow-origin")}`,
+  );
+
   const edgeReady = await fetch(`${EDGE}/ready`, crossOrigin);
   const edgeReadyBody = await edgeReady.text();
   assert(edgeReady.status === 200, `edge /ready answered ${edgeReady.status}`);
@@ -370,6 +398,15 @@ async function main() {
   const readyHead = await fetch(`${EDGE}/ready`, { method: "HEAD", ...crossOrigin });
   assert(readyHead.status === 200, `edge HEAD /ready answered ${readyHead.status}`);
   assert((await readyHead.text()) === "", "edge HEAD /ready returned a body");
+  assert(
+    readyHead.headers.get("content-type") === "application/json",
+    `edge HEAD /ready content-type is ${readyHead.headers.get("content-type")}`,
+  );
+  // Direct Node HEAD /ready carries CORS too, so its absence proves this HEAD reached Rust.
+  assert(
+    readyHead.headers.get("access-control-allow-origin") === null,
+    "edge HEAD /ready carries Node CORS headers; it did not reach the Rust service",
+  );
 
   // A query string is not an exact health target, so this one stays on Node and keeps its CORS
   // header, which the Rust service does not send.
@@ -396,11 +433,16 @@ async function main() {
     edgeReadyBody,
     headHealth: 200,
     headReady: 200,
+    headHealthRust: true,
+    headReadyRust: true,
     directNodeHealth: 200,
     directNodeReady: 200,
+    directNodeHeadHealth: 200,
+    directNodeHeadReady: 200,
     queryFallbackToNode: 200,
     nodeOnlyFallback: 426,
     routedToRust: true,
+    routedToRustBy: "access-control-allow-origin absent on edge and present on direct Node",
   };
 
   // 1. Signup through the edge. The Set-Cookie must survive and be accepted back.
