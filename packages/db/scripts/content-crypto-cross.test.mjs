@@ -10,14 +10,10 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import {
-  ciphertextKeyId,
-  decryptText,
-  encryptText,
-} from "../../packages/db/src/encryption/content-crypto.ts";
-import { LocalKeyProvider } from "../../packages/db/src/encryption/content-keys.ts";
+import { ciphertextKeyId, decryptText, encryptText } from "../src/encryption/content-crypto.ts";
+import { LocalKeyProvider } from "../src/encryption/content-keys.ts";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const binary =
   process.env.CONTENT_CRYPTO_CLI ??
   path.join(

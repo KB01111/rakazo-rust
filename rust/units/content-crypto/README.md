@@ -47,7 +47,7 @@ Public errors preserve the TypeScript text:
 ## Proof CLI
 
 `src/cli.rs` and `content-crypto-cli` exist only for
-`scripts/crypto/content-crypto-cross.test.mjs`. The binary reads one JSON request per
+`packages/db/scripts/content-crypto-cross.test.mjs`. The binary reads one JSON request per
 stdin line and writes one response per stdout line. It is test-only: never import,
 spawn, or ship it from a product path.
 
@@ -69,7 +69,7 @@ cargo fmt --check --manifest-path rust/units/content-crypto/Cargo.toml
 cargo clippy --manifest-path rust/units/content-crypto/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path rust/units/content-crypto/Cargo.toml --locked
 cargo build --manifest-path rust/units/content-crypto/Cargo.toml --locked
-CONTENT_CRYPTO_CLI=<absolute path> node --import=tsx --test scripts/crypto/content-crypto-cross.test.mjs
+CONTENT_CRYPTO_CLI=<absolute path> node --import=tsx --test packages/db/scripts/content-crypto-cross.test.mjs
 ```
 
 All keys and plaintext are synthetic. The crate makes no performance claim: there is

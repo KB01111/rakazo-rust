@@ -155,7 +155,7 @@ Rust tests:
 
 Cross-language harness:
 
-`scripts/crypto/content-crypto-cross.test.mjs`
+`packages/db/scripts/content-crypto-cross.test.mjs`
 
 - Spawns `rust/units/content-crypto/target/debug/content-crypto-cli` or a path from `CONTENT_CRYPTO_CLI`.
 - Imports the real TypeScript functions via `tsx`.
@@ -184,8 +184,8 @@ cargo fmt --check --manifest-path rust/units/content-crypto/Cargo.toml
 cargo clippy --manifest-path rust/units/content-crypto/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path rust/units/content-crypto/Cargo.toml --locked
 cargo build --manifest-path rust/units/content-crypto/Cargo.toml --locked
-CONTENT_CRYPTO_CLI=<absolute path> node --import=tsx --test scripts/crypto/content-crypto-cross.test.mjs
-rtk pnpm exec biome check scripts/crypto/content-crypto-cross.test.mjs
+CONTENT_CRYPTO_CLI=<absolute path> node --import=tsx --test packages/db/scripts/content-crypto-cross.test.mjs
+rtk pnpm exec biome check packages/db/scripts/content-crypto-cross.test.mjs
 rtk pnpm checks
 git diff --check
 ```

@@ -1,7 +1,7 @@
 //! Test-only line protocol for the cross-language proof.
 //!
 //! One JSON request per stdin line, one JSON response per stdout line. This binary
-//! exists only for `scripts/crypto/content-crypto-cross.test.mjs`; it is not a
+//! exists only for `packages/db/scripts/content-crypto-cross.test.mjs`; it is not a
 //! product boundary and must never be imported or spawned by `rust/app`.
 
 use std::io::{self, BufRead, Write};
