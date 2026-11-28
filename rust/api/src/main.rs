@@ -16,11 +16,13 @@ use std::io::{self, ErrorKind, Write as _};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use rakazo_api_health::auth::AuthClient;
 use rakazo_api_health::claims::ClaimsState;
 use rakazo_api_health::config::Config;
 use rakazo_api_health::db::Database;
 use rakazo_api_health::degraded::Degraded;
 use rakazo_api_health::health::HealthState;
+use rakazo_api_health::presets::PresetsState;
 use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
@@ -67,6 +69,7 @@ where
 async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>> {
     let check = parse_arguments(arguments)?;
     let config = Config::from_env()?;
+    let presets = presets_state(&config)?;
     if check {
         emit_line(&json!({ "event": "check", "ok": true }).to_string());
         return Ok(());
@@ -83,10 +86,22 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
     let listener = TcpListener::bind(config.listen).await?;
     let address = listener.local_addr()?;
     emit_line(&json!({ "event": "listening", "address": address.to_string() }).to_string());
-    axum::serve(listener, rakazo_api_health::router(state, claims))
-        .with_graceful_shutdown(termination)
-        .await?;
+    axum::serve(
+        listener,
+        rakazo_api_health::router_with_presets(state, claims, presets),
+    )
+    .with_graceful_shutdown(termination)
+    .await?;
     Ok(())
+}
+
+/// Builds the authenticated route only when its dedicated token is configured.
+fn presets_state(config: &Config) -> Result<Option<PresetsState>, Box<dyn std::error::Error>> {
+    let Some(token) = config.auth_sidecar_token.clone() else {
+        return Ok(None);
+    };
+    let auth = AuthClient::new(config.internal_session_url(), token)?;
+    Ok(Some(PresetsState::new(auth, config)?))
 }
 
 fn emit_line(line: &str) {

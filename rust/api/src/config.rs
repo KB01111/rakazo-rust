@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::str::FromStr;
 
 use sqlx::postgres::PgConnectOptions;
@@ -16,15 +16,29 @@ pub const LISTEN_ENV: &str = "RAKAZO_API_LISTEN";
 pub const DATABASE_URL_ENV: &str = "DATABASE_URL";
 pub const INTERNAL_URL_ENV: &str = "RAKAZO_API_INTERNAL_URL";
 pub const DB_POOL_MAX_ENV: &str = "RAKAZO_API_DB_POOL_MAX";
+pub const AUTH_SIDECAR_TOKEN_ENV: &str = "RAKAZO_AUTH_SIDECAR_TOKEN";
+pub const AUTH_SIDECAR_PATH: &str = "/internal/auth/session";
+pub const WEB_ORIGIN_ENV: &str = "WEB_ORIGIN";
+pub const MAX_UPLOAD_SIZE_MB_ENV: &str = "MAX_UPLOAD_SIZE_MB";
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:3110";
 pub const DEFAULT_DB_POOL_MAX: u32 = 2;
+pub const DEFAULT_WEB_ORIGIN: &str = "http://127.0.0.1:5173";
+pub const DEFAULT_MAX_UPLOAD_SIZE_MB: u64 = 10;
 
-const ENV_NAMES: [&str; 4] = [
+const MIN_RPC_REQUEST_BYTES: u64 = 16 * 1024 * 1024;
+/// Node's `uploadSizeFromEnv` keeps the MiB value within a safe byte range.
+const MAX_UPLOAD_SIZE_MB_CEILING: u64 = 4_294_967_295;
+const MIB: u64 = 1024 * 1024;
+
+const ENV_NAMES: [&str; 7] = [
     LISTEN_ENV,
     DATABASE_URL_ENV,
     INTERNAL_URL_ENV,
     DB_POOL_MAX_ENV,
+    AUTH_SIDECAR_TOKEN_ENV,
+    WEB_ORIGIN_ENV,
+    MAX_UPLOAD_SIZE_MB_ENV,
 ];
 
 #[derive(Clone)]
@@ -33,6 +47,123 @@ pub struct Config {
     pub database_url: String,
     pub internal_url: Url,
     pub db_pool_max: u32,
+    pub web_origin: WebOrigin,
+    pub max_upload_size_bytes: u64,
+    /// The dedicated auth sidecar credential. The presets route mounts only when this is set.
+    pub auth_sidecar_token: Option<AuthSidecarToken>,
+}
+
+/// A dedicated credential that never appears in `Debug` output or an error message.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AuthSidecarToken(String);
+
+impl AuthSidecarToken {
+    /// Node accepts a dedicated secret of at least 32 JavaScript string units. Use UTF-16 units
+    /// here so a non-ASCII token is measured exactly as Node measures it.
+    pub fn new(value: &str) -> Result<Self, ConfigError> {
+        if value.encode_utf16().count() < 32 {
+            return Err(ConfigError::ShortAuthSidecarToken);
+        }
+        Ok(Self(value.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for AuthSidecarToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AuthSidecarToken(<redacted>)")
+    }
+}
+
+/// The web client's configured origin and the variants Node trusts for a request's Origin header.
+///
+/// Node keeps the configured string, adds `new URL(origin).origin` (which drops a default port,
+/// lowercases the host, and drops a path), and, for a loopback host, adds the same-scheme/port
+/// `localhost`, `127.0.0.1`, and `[::1]` twins. Request headers are normalized the same way.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WebOrigin {
+    configured: String,
+    variants: Vec<String>,
+}
+
+impl WebOrigin {
+    pub fn parse(value: &str) -> Result<Self, ConfigError> {
+        let value = value.trim();
+        let mut end = value.len();
+        while end > 0 && value.as_bytes().get(end - 1) == Some(&b'/') {
+            end -= 1;
+        }
+        let configured = &value[..end];
+        let parsed = Url::parse(configured).map_err(|_| ConfigError::InvalidWebOrigin)?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(ConfigError::InvalidWebOrigin);
+        }
+
+        let mut variants = vec![configured.to_string(), normalized_origin(&parsed)];
+        let host = parsed.host_str();
+        if is_loopback_host(host) {
+            for twin_host in ["localhost", "127.0.0.1"] {
+                if host == Some(twin_host) {
+                    continue;
+                }
+                let mut twin = parsed.clone();
+                if twin.set_host(Some(twin_host)).is_ok() {
+                    variants.push(normalized_origin(&twin));
+                }
+            }
+        }
+        if matches!(host, Some("localhost" | "127.0.0.1")) {
+            let mut twin = parsed;
+            if twin.set_ip_host(IpAddr::V6(Ipv6Addr::LOCALHOST)).is_ok() {
+                variants.push(normalized_origin(&twin));
+            }
+        }
+
+        let mut unique = Vec::with_capacity(variants.len());
+        for variant in variants {
+            if !unique.iter().any(|existing| existing == &variant) {
+                unique.push(variant);
+            }
+        }
+        Ok(Self {
+            configured: configured.to_string(),
+            variants: unique,
+        })
+    }
+
+    /// The configured string, exactly as Node's `absoluteHttpOrigin` returns it.
+    pub fn configured(&self) -> &str {
+        &self.configured
+    }
+
+    /// Whether Node's trusted-origin check accepts this request Origin.
+    pub fn accepts(&self, origin: &str) -> bool {
+        if origin.starts_with("rakazo://") {
+            return true;
+        }
+        if self.variants.iter().any(|variant| variant == origin) {
+            return true;
+        }
+        let Ok(parsed) = Url::parse(origin) else {
+            return false;
+        };
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return false;
+        }
+        let normalized = normalized_origin(&parsed);
+        self.variants.iter().any(|variant| variant == &normalized)
+    }
+}
+
+fn normalized_origin(url: &Url) -> String {
+    url.origin().ascii_serialization()
+}
+
+fn is_loopback_host(host: Option<&str>) -> bool {
+    matches!(host, Some("localhost" | "127.0.0.1" | "::1" | "[::1]"))
 }
 
 impl Config {
@@ -79,11 +210,34 @@ impl Config {
             },
         };
 
+        let web_origin = match optional(values, WEB_ORIGIN_ENV) {
+            Some(value) => WebOrigin::parse(&value)?,
+            None => WebOrigin::parse(DEFAULT_WEB_ORIGIN)?,
+        };
+
+        let max_upload_size_mb = match optional(values, MAX_UPLOAD_SIZE_MB_ENV) {
+            None => DEFAULT_MAX_UPLOAD_SIZE_MB,
+            Some(value) => {
+                let valid = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit());
+                match value.parse::<u64>() {
+                    Ok(size) if valid && size > 0 && size <= MAX_UPLOAD_SIZE_MB_CEILING => size,
+                    _ => return Err(ConfigError::InvalidMaxUploadSize),
+                }
+            }
+        };
+
+        let auth_sidecar_token = optional(values, AUTH_SIDECAR_TOKEN_ENV)
+            .map(|value| AuthSidecarToken::new(&value))
+            .transpose()?;
+
         Ok(Self {
             listen,
             database_url,
             internal_url,
             db_pool_max,
+            web_origin,
+            max_upload_size_bytes: max_upload_size_mb * MIB,
+            auth_sidecar_token,
         })
     }
 
@@ -94,6 +248,30 @@ impl Config {
         url.set_query(None);
         url.set_fragment(None);
         url
+    }
+
+    /// Node's private session verifier.
+    pub fn internal_session_url(&self) -> Url {
+        let mut url = self.internal_url.clone();
+        url.set_path(AUTH_SIDECAR_PATH);
+        url.set_query(None);
+        url.set_fragment(None);
+        url
+    }
+
+    /// Node's signed-in RPC body ceiling: at least 16 MiB, or the base64 expansion of the upload
+    /// limit plus a MiB for the envelope.
+    pub fn presets_body_limit(&self) -> u64 {
+        self.max_upload_size_bytes
+            .div_ceil(3)
+            .saturating_mul(4)
+            .saturating_add(MIB)
+            .max(MIN_RPC_REQUEST_BYTES)
+    }
+
+    /// The upload size Node names in its 413 message.
+    pub fn max_upload_size_mib(&self) -> u64 {
+        self.max_upload_size_bytes / MIB
     }
 }
 
@@ -157,10 +335,22 @@ pub enum ConfigError {
     InvalidInternalUrl,
     #[error("RAKAZO_API_DB_POOL_MAX must be a positive whole number")]
     InvalidPoolMax,
+    #[error("RAKAZO_AUTH_SIDECAR_TOKEN must be at least 32 characters")]
+    ShortAuthSidecarToken,
+    #[error("WEB_ORIGIN must be an absolute http(s) URL")]
+    InvalidWebOrigin,
+    #[error(
+        "MAX_UPLOAD_SIZE_MB must be a positive integer number of MiB within the safe byte range"
+    )]
+    InvalidMaxUploadSize,
     #[error("{0} must be valid Unicode")]
     NonUnicodeEnv(&'static str),
     #[error("the internal health HTTP client could not be built")]
     HttpClient,
+    #[error("the auth sidecar HTTP client could not be built")]
+    AuthHttpClient,
+    #[error("the source-presets body could not be built")]
+    PresetsBody,
 }
 
 impl fmt::Debug for Config {
@@ -171,6 +361,9 @@ impl fmt::Debug for Config {
             .field("database_url", &"<redacted>")
             .field("internal_url", &self.internal_url)
             .field("db_pool_max", &self.db_pool_max)
+            .field("web_origin", &self.web_origin)
+            .field("max_upload_size_bytes", &self.max_upload_size_bytes)
+            .field("auth_sidecar_token", &self.auth_sidecar_token)
             .finish()
     }
 }

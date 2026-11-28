@@ -19,7 +19,7 @@ Updated: 2026-11-28
 - Phase 0 health service: `rust/api` owns `/health`, `/ready`, and the exact integration-claims route with Node's exact bodies and matrix, a lazy/coalesced PostgreSQL probe, and a Node-read `degraded` flag. 40 native tests pass on Windows; 3 health parity cases pass against real Node routes and disposable PostgreSQL 18, and the claims parity case passes against Node's real projection and PostgreSQL 18.
 - Phase 1 health topology: `rust/edge` routes only exact raw `GET`/`HEAD` `/health` and `/ready` to `api-health`; every other target stays on Node. The topology Compose stack builds both Rust images, mounts a read-only routes file, and waits for Rust `/ready` through the edge. Production Compose, Caddy, deploy, health checks, and routing are unchanged.
 - Public integration claims: the same `rust/api` service owns exact raw `GET`/`HEAD` `/api/v1/integration-claims` in the disposable topology. It preserves Node's approved-claim query, newest-first dedupe, null/empty website skip, exact JSON, and `cache-control: public, max-age=300`; HEAD has no body, a recognised database outage is a sanitized 503 with `Retry-After: 5`, and other failures are a sanitized 500. The edge sends only the exact raw target to Rust; a query, other method, trailing slash, or encoded path stays Node.
-- Auth sidecar: Node serves a guarded private `POST /internal/auth/session` that reuses `requestSession`, Better Auth, and `requireMembership`. It is token-guarded, private-peer-only, mounted only when configured, and never answers 401. No Rust verifier or route uses it yet.
+- Auth sidecar: Node serves a guarded private `POST /internal/auth/session` that reuses `requestSession`, Better Auth, and `requireMembership`. It is token-guarded, private-peer-only, mounted only when configured, and never answers 401. The Rust verifier and `POST /rpc/capabilities/sourcePresets` are proven offline with a local stub sidecar and exact Node bytes; no edge route or production wiring uses them.
 
 ## First-unit evidence
 
@@ -132,6 +132,18 @@ Updated: 2026-11-28
 - Mechanical check: `scripts/checks/no-internal-publication.test.mjs` globs every Caddyfile, rejects any uncommented `/internal` path token whatever directive carries it, and pins the Rust edge's pre-routing denial and exact route allowlist.
 - Not changed: no Rust crate, edge route, topology or Compose service, Caddy route, deploy gate, container health check, production traffic, or vendor-specific OIDC code.
 
+## Rust auth verifier and source-presets evidence
+
+- Crate: `rust/api/src/auth.rs` and `rust/api/src/presets.rs`; the service binary and image name stay `rakazo-api-health`, so no Compose service or health check changes.
+- Verifier: only `cookie`, `authorization`, `origin`, `x-rakazo-space-id`, `x-rakazo-client-build`, `content-type: application/json`, `content-length: 0`, and `x-rakazo-sidecar-token` leave Rust. The client uses `.no_proxy()`, no redirects, a 3-second deadline, and a 64 KiB response cap; it forwards no body, `forwarded`, `x-forwarded-*`, `x-real-ip`, `host`, `sec-fetch-*`, or other client headers, and never parses a cookie or bearer.
+- Mapping and headers: sidecar actor serves; null is 401; 403/426 relay; 404/401/other 5xx are 503 with `Retry-After: 5`; 500 is 500; malformed, oversized, timeout, and refused are 503. Every reply preserves `set-cookie` order, `x-rakazo-build`, CORS, and `cache-control: no-store`. CORS accepts the configured web origin through Node's normalized form (default port, host case, and path) and its loopback twins.
+- Route: exact `POST /rpc/capabilities/sourcePresets` (plus oRPC's trailing slash) returns Node's exact `{"json":[four presets]}` bytes. The presets body is typed in Rust and pinned to `rust/api/tests/fixtures/source-presets-body.json`; Node's 401, 403, 413, 426, 500, and 503 envelopes are pinned. An oversized signed-in body is 413, an oversized signed-out body stays 401, and every other method or path is 404.
+- Config: `RAKAZO_AUTH_SIDECAR_TOKEN` enables the route, must be at least 32 JS string units, and is redacted. `WEB_ORIGIN` defaults to `http://127.0.0.1:5173`; `MAX_UPLOAD_SIZE_MB` defaults to 10 and derives Node's signed-in body ceiling and collision-free 413 text. `--check` builds the enabled route's client without binding or connecting.
+- Tests: 68 `rust/api` tests pass on Windows (13 unit, 3 bin, 18 auth/presets, 6 claims, 13 config, 12 health HTTP, 3 PostgreSQL probe cases). The auth/presets suite uses a local stub sidecar and no PostgreSQL; it covers the allowlist, every status, malformed and oversized replies, timeout and refusal, `set-cookie` order, exact success bytes, all refusal envelopes, CORS, and token redaction.
+- Node parity: `node --import=tsx --test apps/api/scripts/auth-presets-parity.test.mjs` passes. It compares the fixture with Node's real `capabilities.sourcePresets` envelope, starts the release binary with a stub sidecar, and compares the success and refusal bytes without PostgreSQL.
+- Verification: fmt, clippy with `-D warnings`, locked tests, locked release build, the parity script, `pnpm checks` 164/164, and `git diff --check` pass. Full detail is in `.superpowers/sdd/rust-auth-presets/task-1-report.md`.
+- Not changed: production Compose, Caddy, deploy scripts, the updater, container health checks, Node auth code, the edge, and every production traffic path.
+
 ## Important implementation details
 
 - `httpUrl` is TypeScript-only. Only the five recorded contracts-text exports may be claimed as ported.
@@ -171,6 +183,7 @@ The Wave 0 edge must prove itself in topology or preview before any production t
 - API health research: `rust/research/api-health-slice.md`
 - Auth sidecar design: `rust/research/auth-boundary.md`
 - Auth sidecar plan: `docs/superpowers/plans/2026-11-28-auth-sidecar.md`
+- Auth verifier and presets plan: `docs/superpowers/plans/2026-11-28-rust-auth-presets.md`
 - Research: `rust/research/`
 - Crates: `rust/units/contracts-text/`, `rust/units/core-message-preview/`, `rust/units/api-message-search/`, `rust/units/content-crypto/`, `rust/edge/`, `rust/api/`
 

@@ -1,10 +1,13 @@
 use std::collections::HashMap;
 
 use rakazo_api_health::config::{
-    Config, DATABASE_URL_ENV, DB_POOL_MAX_ENV, INTERNAL_URL_ENV, LISTEN_ENV,
+    AUTH_SIDECAR_TOKEN_ENV, Config, DATABASE_URL_ENV, DB_POOL_MAX_ENV, DEFAULT_MAX_UPLOAD_SIZE_MB,
+    DEFAULT_WEB_ORIGIN, INTERNAL_URL_ENV, LISTEN_ENV, MAX_UPLOAD_SIZE_MB_ENV, WEB_ORIGIN_ENV,
+    WebOrigin,
 };
 
 const SECRET: &str = "synthetic-secret-password";
+const SIDECAR_TOKEN: &str = "synthetic-auth-sidecar-token-0123456789";
 
 fn values(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs
@@ -48,10 +51,126 @@ fn optional_values_take_their_defaults() {
     .unwrap();
     assert_eq!(config.listen.to_string(), "127.0.0.1:3110");
     assert_eq!(config.db_pool_max, 2);
+    assert_eq!(config.web_origin.configured(), DEFAULT_WEB_ORIGIN);
+    assert_eq!(config.max_upload_size_bytes, 10 * 1024 * 1024);
+    assert!(config.auth_sidecar_token.is_none());
     assert_eq!(
         config.internal_health_url().as_str(),
         "http://api:3100/internal/health"
     );
+    assert_eq!(
+        config.internal_session_url().as_str(),
+        "http://api:3100/internal/auth/session"
+    );
+    assert_eq!(config.presets_body_limit(), 16 * 1024 * 1024);
+}
+
+#[test]
+fn auth_sidecar_configuration_is_optional_and_validated() {
+    let mut enabled = valid();
+    enabled.insert(
+        AUTH_SIDECAR_TOKEN_ENV.to_string(),
+        SIDECAR_TOKEN.to_string(),
+    );
+    enabled.insert(
+        WEB_ORIGIN_ENV.to_string(),
+        " https://app.example.test/ ".to_string(),
+    );
+    enabled.insert(MAX_UPLOAD_SIZE_MB_ENV.to_string(), "25".to_string());
+    let config = Config::from_values(&enabled).unwrap();
+    assert_eq!(
+        config
+            .auth_sidecar_token
+            .as_ref()
+            .map(|token| token.as_str()),
+        Some(SIDECAR_TOKEN)
+    );
+    assert_eq!(config.web_origin.configured(), "https://app.example.test");
+    assert_eq!(config.max_upload_size_bytes, 25 * 1024 * 1024);
+    let encoded = (25u64 * 1024 * 1024).div_ceil(3) * 4 + 1024 * 1024;
+    assert_eq!(config.presets_body_limit(), encoded.max(16 * 1024 * 1024));
+
+    let blank = values(&[(AUTH_SIDECAR_TOKEN_ENV, "   ")]);
+    let mut input = valid();
+    input.extend(blank);
+    assert!(
+        Config::from_values(&input)
+            .unwrap()
+            .auth_sidecar_token
+            .is_none()
+    );
+
+    let thirty_one = "a".repeat(31);
+    for token in ["short", thirty_one.as_str()] {
+        let mut input = valid();
+        input.insert(AUTH_SIDECAR_TOKEN_ENV.to_string(), token.to_string());
+        let error = Config::from_values(&input)
+            .err()
+            .unwrap_or_else(|| panic!("token {token:?} should fail"));
+        let text = error.to_string();
+        assert!(text.contains("RAKAZO_AUTH_SIDECAR_TOKEN"), "{text}");
+        assert!(!text.contains(token) || token.is_empty(), "{text}");
+    }
+
+    let mut input = valid();
+    input.insert(AUTH_SIDECAR_TOKEN_ENV.to_string(), "a".repeat(32));
+    assert!(Config::from_values(&input).is_ok());
+}
+
+#[test]
+fn invalid_web_origin_or_upload_limit_fails_without_revealing_it() {
+    for web_origin in [
+        format!("not-a-url-{SECRET}"),
+        "ftp://app.example.test".to_string(),
+        "app.example.test".to_string(),
+    ] {
+        let mut input = valid();
+        input.insert(WEB_ORIGIN_ENV.to_string(), web_origin);
+        let error = Config::from_values(&input)
+            .err()
+            .unwrap_or_else(|| panic!("web origin should fail"));
+        let text = error.to_string();
+        assert!(text.contains("WEB_ORIGIN"), "{text}");
+        assert!(!text.contains(SECRET), "{text}");
+    }
+
+    for upload in ["0", "-1", "two", "1.5", "4294967296"] {
+        let mut input = valid();
+        input.insert(MAX_UPLOAD_SIZE_MB_ENV.to_string(), upload.to_string());
+        let error = Config::from_values(&input)
+            .err()
+            .unwrap_or_else(|| panic!("upload {upload:?} should fail"));
+        assert!(
+            error.to_string().contains("MAX_UPLOAD_SIZE_MB"),
+            "{upload:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn web_origin_normalizes_like_node() {
+    let configured = WebOrigin::parse("https://APP.EXAMPLE.TEST:443/path/").unwrap();
+    assert_eq!(configured.configured(), "https://APP.EXAMPLE.TEST:443/path");
+    assert!(configured.accepts("https://app.example.test"));
+    assert!(configured.accepts("https://APP.EXAMPLE.TEST:443"));
+    assert!(!configured.accepts("https://www.example.test"));
+
+    let loopback = WebOrigin::parse("http://localhost:5173").unwrap();
+    assert!(loopback.accepts("http://127.0.0.1:5173"));
+    assert!(loopback.accepts("http://[::1]:5173"));
+    assert!(!loopback.accepts("http://localhost:19006"));
+}
+
+#[test]
+fn default_upload_limit_uses_node_attachment_size() {
+    assert_eq!(DEFAULT_MAX_UPLOAD_SIZE_MB, 10);
+    let mut input = valid();
+    input.insert(
+        AUTH_SIDECAR_TOKEN_ENV.to_string(),
+        SIDECAR_TOKEN.to_string(),
+    );
+    let config = Config::from_values(&input).unwrap();
+    assert_eq!(config.max_upload_size_bytes, 10 * 1024 * 1024);
 }
 
 #[test]
@@ -161,4 +280,17 @@ fn debug_output_redacts_the_database_url() {
     let debug = format!("{config:?}");
     assert!(!debug.contains(SECRET), "{debug}");
     assert!(!debug.contains("synthetic@"), "{debug}");
+}
+
+#[test]
+fn debug_output_redacts_the_auth_sidecar_token() {
+    let mut input = valid();
+    input.insert(
+        AUTH_SIDECAR_TOKEN_ENV.to_string(),
+        SIDECAR_TOKEN.to_string(),
+    );
+    let config = Config::from_values(&input).unwrap();
+    let debug = format!("{config:?}");
+    assert!(!debug.contains(SIDECAR_TOKEN), "{debug}");
+    assert!(debug.contains("<redacted>"), "{debug}");
 }

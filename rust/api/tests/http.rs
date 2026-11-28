@@ -7,7 +7,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use rakazo_api_health::config::{
-    Config, DATABASE_URL_ENV, DB_POOL_MAX_ENV, INTERNAL_URL_ENV, LISTEN_ENV,
+    AUTH_SIDECAR_TOKEN_ENV, Config, DATABASE_URL_ENV, DB_POOL_MAX_ENV, INTERNAL_URL_ENV,
+    LISTEN_ENV, MAX_UPLOAD_SIZE_MB_ENV, WEB_ORIGIN_ENV,
 };
 use rakazo_api_health::db::{Database, Probe};
 use rakazo_api_health::degraded::Degraded;
@@ -454,6 +455,9 @@ fn cli() -> std::process::Command {
         DATABASE_URL_ENV,
         INTERNAL_URL_ENV,
         DB_POOL_MAX_ENV,
+        AUTH_SIDECAR_TOKEN_ENV,
+        WEB_ORIGIN_ENV,
+        MAX_UPLOAD_SIZE_MB_ENV,
     ] {
         command.env_remove(name);
     }
@@ -484,6 +488,38 @@ fn check_accepts_valid_configuration_without_connecting() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("\"event\":\"check\""), "{stdout}");
     assert!(stdout.contains("\"ok\":true"), "{stdout}");
+}
+
+#[test]
+fn check_validates_the_auth_sidecar_only_when_configured() {
+    let output = cli()
+        .arg("--check")
+        .env(
+            DATABASE_URL_ENV,
+            "postgres://synthetic:synthetic@127.0.0.1:1/synthetic",
+        )
+        .env(INTERNAL_URL_ENV, CLOSED_INTERNAL)
+        .env(AUTH_SIDECAR_TOKEN_ENV, "synthetic-sidecar-token-0123456789")
+        .env(WEB_ORIGIN_ENV, "https://app.example.test/")
+        .env(MAX_UPLOAD_SIZE_MB_ENV, "25")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", combined(&output));
+
+    let secret = "synthetic-short-token";
+    let short = cli()
+        .arg("--check")
+        .env(
+            DATABASE_URL_ENV,
+            "postgres://synthetic:synthetic@127.0.0.1:1/synthetic",
+        )
+        .env(INTERNAL_URL_ENV, CLOSED_INTERNAL)
+        .env(AUTH_SIDECAR_TOKEN_ENV, secret)
+        .output()
+        .unwrap();
+    assert!(!short.status.success());
+    assert!(combined(&short).contains("RAKAZO_AUTH_SIDECAR_TOKEN"));
+    assert!(!combined(&short).contains(secret));
 }
 
 #[test]

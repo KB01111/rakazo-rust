@@ -1,8 +1,9 @@
 # rakazo-api-health
 
-Standalone Rust service owning only `GET`/`HEAD` `/health` and `/ready` for the Rakazo Rust
-migration. It is a proof crate: no production Compose, Caddy, deploy gate, health check, or edge
-routing points at it.
+Standalone Rust service owning `GET`/`HEAD` `/health` and `/ready`, the public
+`GET`/`HEAD` `/api/v1/integration-claims` route, and the guarded
+`POST /rpc/capabilities/sourcePresets` route for the Rakazo Rust migration. It is a proof crate:
+no production Compose, Caddy, deploy gate, health check, or edge routing points at it.
 
 ## Endpoints
 
@@ -12,6 +13,8 @@ routing points at it.
 | `HEAD /health` | `200`, JSON headers, no body |
 | `GET /ready` | readiness matrix below |
 | `HEAD /ready` | same status and headers, no body |
+| `GET /api/v1/integration-claims` | approved claims, see below |
+| `POST /rpc/capabilities/sourcePresets` | authenticated MCP source presets |
 | anything else | `404` |
 
 Readiness, with JSON field order `ok`, `degraded`, `database`:
@@ -33,11 +36,21 @@ Readiness, with JSON field order `ok`, `degraded`, `database`:
 | `DATABASE_URL` | yes | |
 | `RAKAZO_API_INTERNAL_URL` | yes | |
 | `RAKAZO_API_DB_POOL_MAX` | no | `2` |
+| `RAKAZO_AUTH_SIDECAR_TOKEN` | no | disabled |
+| `WEB_ORIGIN` | no | `http://127.0.0.1:5173` |
+| `MAX_UPLOAD_SIZE_MB` | no | `10` |
 
 `RAKAZO_API_INTERNAL_URL` is the base URL of the Node API (for example `http://api:3100`). The
 service asks `GET {base}/internal/health` for the `degraded` flag and sends no forwarding headers.
 `--check` validates configuration and exits without binding or connecting. Missing or invalid
-values stop startup. Errors never include the database URL or a password.
+values stop startup. Errors never include the database URL, sidecar token, or a password.
+
+`RAKAZO_AUTH_SIDECAR_TOKEN` enables `POST /rpc/capabilities/sourcePresets`; without it the route is
+not mounted and answers `404`. The token must be at least 32 characters. The route forwards only
+`cookie`, `authorization`, `origin`, `x-rakazo-space-id`, and `x-rakazo-client-build` to
+`POST {base}/internal/auth/session` with the dedicated sidecar token, and never parses a cookie or
+bearer. `WEB_ORIGIN` is the CORS origin and `MAX_UPLOAD_SIZE_MB` is the same Node upload setting
+used to derive the signed-in RPC body limit.
 
 Constants: database probe budget `1500ms` (`SET LOCAL statement_timeout = 1500` plus a transaction
 deadline), degraded budget `500ms`.
@@ -74,6 +87,15 @@ The parity script skips unless `HEALTH_PARITY=1` is set, `DATABASE_URL` is provi
 points at localhost or loopback. It compares status, content type, and body bytes for healthy,
 degraded, and database-unreachable readiness, plus `HEAD` and unknown paths, against the real Node
 `healthRoutes`.
+
+Source presets parity, with no PostgreSQL:
+
+```sh
+node --import=tsx --test apps/api/scripts/auth-presets-parity.test.mjs
+```
+
+It starts a stub auth sidecar and the release binary, then compares the success body with Node's
+real `capabilities.sourcePresets` envelope and pins the 401, 403, 413, 426, 500, and 503 bodies.
 
 ## Limits
 

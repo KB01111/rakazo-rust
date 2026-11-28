@@ -987,6 +987,7 @@ name = "rakazo-api-health"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "http-body-util",
  "reqwest",
  "serde",
  "serde_json",
