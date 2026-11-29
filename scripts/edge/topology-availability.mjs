@@ -47,7 +47,7 @@ export function availabilityItemIds(userId) {
   };
 }
 
-async function withSystemClient(databaseUrl, work) {
+export async function withSystemClient(databaseUrl, work) {
   if (!databaseUrl) throw new Error("DATABASE_URL is required to seed availability items");
   const require = createRequire(new URL("../../packages/db/package.json", import.meta.url));
   const { Client } = require("pg");

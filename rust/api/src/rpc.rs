@@ -279,25 +279,60 @@ pub fn json_type(value: Option<&Value>) -> &'static str {
     }
 }
 
-/// One validation issue in Node's key order: `origin`/`expected`, `code`, `minimum`/`maximum`/
-/// `inclusive`/`values`, `path`, then `message`.
-#[derive(Clone, Serialize)]
+/// One validation issue in Node's key order. Zod writes `invalid_type` as
+/// `expected`/`code`/`path`/`message`, the size checks as `origin`/`code`/`minimum`/`maximum`/
+/// `inclusive`/`path`/`message`, and a refinement as `code`/`message`/`path`, so the order
+/// depends on the kind of issue.
+#[derive(Clone)]
 pub struct Issue {
-    #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     expected: Option<&'static str>,
     code: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
     minimum: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     maximum: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     inclusive: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     values: Option<&'static [&'static str]>,
     path: Vec<PathSegment>,
     message: String,
+}
+
+impl Serialize for Issue {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+
+        let mut map = serializer.serialize_map(None)?;
+        if self.code == "custom" {
+            map.serialize_entry("code", self.code)?;
+            map.serialize_entry("message", &self.message)?;
+            map.serialize_entry("path", &self.path)?;
+            return map.end();
+        }
+        if let Some(origin) = self.origin {
+            map.serialize_entry("origin", origin)?;
+        }
+        if let Some(expected) = self.expected {
+            map.serialize_entry("expected", expected)?;
+        }
+        map.serialize_entry("code", self.code)?;
+        if let Some(minimum) = self.minimum {
+            map.serialize_entry("minimum", &minimum)?;
+        }
+        if let Some(maximum) = self.maximum {
+            map.serialize_entry("maximum", &maximum)?;
+        }
+        if let Some(inclusive) = self.inclusive {
+            map.serialize_entry("inclusive", &inclusive)?;
+        }
+        if let Some(values) = self.values {
+            map.serialize_entry("values", values)?;
+        }
+        map.serialize_entry("path", &self.path)?;
+        map.serialize_entry("message", &self.message)?;
+        map.end()
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -384,6 +419,21 @@ pub fn invalid_value(
         maximum: None,
         inclusive: None,
         values: Some(values),
+        path,
+        message,
+    }
+}
+
+/// A refinement failure, as `ctx.addIssue({ code: "custom" })` writes it.
+pub fn custom(path: Vec<PathSegment>, message: String) -> Issue {
+    Issue {
+        origin: None,
+        expected: None,
+        code: "custom",
+        minimum: None,
+        maximum: None,
+        inclusive: None,
+        values: None,
         path,
         message,
     }

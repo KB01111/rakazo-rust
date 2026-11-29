@@ -14,6 +14,7 @@ pub mod availability;
 pub mod availability_choose;
 pub mod availability_place;
 pub mod availability_set;
+pub mod bot_sections;
 pub mod claims;
 pub mod config;
 pub mod db;
@@ -32,6 +33,10 @@ pub use availability_choose::{
 };
 pub use availability_place::{PlaceItem, SetError};
 pub use availability_set::{AvailabilitySetState, ItemPlacement, SetAvailabilityRequest};
+pub use bot_sections::{
+    BotSection, BotSectionsState, CreateSectionRequest, RemoveSectionRequest, RemovedSection,
+    SectionError, SectionStore, UpdateSectionRequest,
+};
 pub use claims::{ClaimRow, Claims, ClaimsState, IntegrationClaim, dedupe_claims};
 pub use config::{Config, ConfigError};
 pub use db::{DATABASE_CHECK_TIMEOUT, Database, Probe};
@@ -41,7 +46,7 @@ pub use presets::PresetsState;
 
 /// The complete service: health, readiness, and the public integration-claims route.
 pub fn router(health_state: HealthState, claims_state: ClaimsState) -> axum::Router {
-    router_with_routes(health_state, claims_state, None, None, None, None)
+    router_with_routes(health_state, claims_state, None, None, None, None, None)
 }
 
 /// The same service, plus the authenticated routes when an operator configured the auth sidecar
@@ -53,6 +58,7 @@ pub fn router_with_routes(
     availability_state: Option<AvailabilityState>,
     availability_set_state: Option<AvailabilitySetState>,
     availability_choose_state: Option<AvailabilityChooseState>,
+    bot_sections_state: Option<BotSectionsState>,
 ) -> axum::Router {
     let mut router = health::router(health_state).merge(claims::router(claims_state));
     if let Some(state) = presets_state {
@@ -66,6 +72,9 @@ pub fn router_with_routes(
     }
     if let Some(state) = availability_choose_state {
         router = router.merge(availability_choose::router(state));
+    }
+    if let Some(state) = bot_sections_state {
+        router = router.merge(bot_sections::router(state));
     }
     router
 }

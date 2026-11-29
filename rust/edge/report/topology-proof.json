@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:3203",
+  "origin": "http://127.0.0.1:13474",
   "steps": {
     "health": {
       "edgeHealth": 200,
@@ -166,6 +166,60 @@
       ],
       "routedToRust": true
     },
+    "botSections": {
+      "rustCreate": 200,
+      "nodeReadsRustCreate": true,
+      "nodeCreate": 200,
+      "rustListsNodeCreate": true,
+      "nodeReadsRustUpdate": true,
+      "rustRemove": 200,
+      "rustRemoveReleased": {
+        "bots": 1,
+        "groups": 1
+      },
+      "rustRemoveReleasedRows": true,
+      "nodeRemove": 200,
+      "rustReadsNodeRemove": true,
+      "conflict": 409,
+      "conflictBodyByteEqual": true,
+      "conflictRowsUnchanged": true,
+      "missing": 404,
+      "missingBodyByteEqual": true,
+      "missingRowsUnchanged": true,
+      "anonymous": 401,
+      "untrustedOrigin": 403,
+      "fallbacksStayedOnNode": [
+        "GET /rpc/botSections/list",
+        "OPTIONS /rpc/botSections/list",
+        "PUT /rpc/botSections/list",
+        "POST /rpc/botSections/list/",
+        "POST /rpc/botSections/list?x=1",
+        "POST /RPC/botSections/list",
+        "POST /rpc/botSection%73/list",
+        "GET /rpc/botSections/create",
+        "OPTIONS /rpc/botSections/create",
+        "PUT /rpc/botSections/create",
+        "POST /rpc/botSections/create/",
+        "POST /rpc/botSections/create?x=1",
+        "POST /RPC/botSections/create",
+        "POST /rpc/botSection%73/create",
+        "GET /rpc/botSections/update",
+        "OPTIONS /rpc/botSections/update",
+        "PUT /rpc/botSections/update",
+        "POST /rpc/botSections/update/",
+        "POST /rpc/botSections/update?x=1",
+        "POST /RPC/botSections/update",
+        "POST /rpc/botSection%73/update",
+        "GET /rpc/botSections/remove",
+        "OPTIONS /rpc/botSections/remove",
+        "PUT /rpc/botSections/remove",
+        "POST /rpc/botSections/remove/",
+        "POST /rpc/botSections/remove?x=1",
+        "POST /RPC/botSections/remove",
+        "POST /rpc/botSection%73/remove"
+      ],
+      "routedToRust": true
+    },
     "stream": {
       "firstFrameMs": 1,
       "initialTypes": [
@@ -184,7 +238,7 @@
       "afterAbort": 200
     },
     "export": {
-      "bytes": 1859,
+      "bytes": 2324,
       "entries": 4,
       "type": "application/zip",
       "disposition": "attachment; filename=\"rakazo-export-2026-11-29.zip\""

@@ -19,6 +19,7 @@ import {
 import { proveAvailabilityItems, proveAvailabilitySet } from "./topology-availability.mjs";
 import { proveAvailabilityChoose } from "./topology-choose.mjs";
 import { cookieNames, proveSourcePresets } from "./topology-presets.mjs";
+import { proveBotSections } from "./topology-sections.mjs";
 
 const EDGE = (process.env.EDGE_BASE_URL ?? "http://edge:3100").replace(/\/+$/, "");
 const API = (process.env.API_BASE_URL ?? "http://api:3100").replace(/\/+$/, "");
@@ -439,6 +440,23 @@ async function main() {
     spaceId: me.spaceId,
     secondSpaceId: secondSpace.id,
     thirdSpaceId: thirdSpace.id,
+    databaseUrl: process.env.DATABASE_URL,
+  });
+
+  // 2e. The four bot-section routes are Rust. Rust creates a section for a bot and Node reads it;
+  // Node creates one for a group, Rust lists and renames it; each side removes a section and the
+  // other reads the released rows; a conflict and a missing section match Node's bytes and leave
+  // every row unchanged. Every other form stays on Node.
+  mark("botSections");
+  report.steps.botSections = await proveBotSections({
+    api: API,
+    edge: EDGE,
+    origin: ORIGIN,
+    cookieHeader,
+    assert,
+    rememberCookies,
+    userId: me.userId,
+    spaceId: me.spaceId,
     databaseUrl: process.env.DATABASE_URL,
   });
 

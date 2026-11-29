@@ -3,9 +3,10 @@
 //! The edge proxies to the Node API by default. The topology phase adds named upstreams and `on`
 //! routes only for exact raw targets: `GET`/`HEAD` `/health`, `/ready`, and
 //! `/api/v1/integration-claims`, plus the authenticated `POST /rpc/capabilities/sourcePresets`,
-//! `POST /rpc/availability/items`, `POST /rpc/availability/set`, and
-//! `POST /rpc/availability/chooseForSpace`. `shadow` and `canary` still parse but refuse to
-//! start, so a later switch remains a configuration change.
+//! `POST /rpc/availability/items`, `POST /rpc/availability/set`,
+//! `POST /rpc/availability/chooseForSpace`, and the four `POST /rpc/botSections/*` routes.
+//! `shadow` and `canary` still parse but refuse to start, so a later switch remains a
+//! configuration change.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -34,8 +35,14 @@ pub const AVAILABILITY_SET_PATH: &str = "/rpc/availability/set";
 /// The authenticated availability-choose route the Rust service owns exactly.
 pub const AVAILABILITY_CHOOSE_PATH: &str = "/rpc/availability/chooseForSpace";
 
+/// The authenticated bot-section routes the Rust service owns exactly.
+pub const BOT_SECTIONS_LIST_PATH: &str = "/rpc/botSections/list";
+pub const BOT_SECTIONS_CREATE_PATH: &str = "/rpc/botSections/create";
+pub const BOT_SECTIONS_UPDATE_PATH: &str = "/rpc/botSections/update";
+pub const BOT_SECTIONS_REMOVE_PATH: &str = "/rpc/botSections/remove";
+
 /// The only paths an `on` route may select.
-const ON_PATHS: [&str; 7] = [
+const ON_PATHS: [&str; 11] = [
     "/health",
     "/ready",
     INTEGRATION_CLAIMS_PATH,
@@ -43,6 +50,10 @@ const ON_PATHS: [&str; 7] = [
     AVAILABILITY_ITEMS_PATH,
     AVAILABILITY_SET_PATH,
     AVAILABILITY_CHOOSE_PATH,
+    BOT_SECTIONS_LIST_PATH,
+    BOT_SECTIONS_CREATE_PATH,
+    BOT_SECTIONS_UPDATE_PATH,
+    BOT_SECTIONS_REMOVE_PATH,
 ];
 
 pub const LISTEN_ENV: &str = "RAKAZO_EDGE_LISTEN";
@@ -341,21 +352,29 @@ fn validate_on_route(
                 SOURCE_PRESETS_PATH
                 | AVAILABILITY_ITEMS_PATH
                 | AVAILABILITY_SET_PATH
-                | AVAILABILITY_CHOOSE_PATH,
+                | AVAILABILITY_CHOOSE_PATH
+                | BOT_SECTIONS_LIST_PATH
+                | BOT_SECTIONS_CREATE_PATH
+                | BOT_SECTIONS_UPDATE_PATH
+                | BOT_SECTIONS_REMOVE_PATH,
             ) => Some("the authenticated RPC routes are owned only for POST"),
             (
                 Some("POST"),
                 SOURCE_PRESETS_PATH
                 | AVAILABILITY_ITEMS_PATH
                 | AVAILABILITY_SET_PATH
-                | AVAILABILITY_CHOOSE_PATH,
+                | AVAILABILITY_CHOOSE_PATH
+                | BOT_SECTIONS_LIST_PATH
+                | BOT_SECTIONS_CREATE_PATH
+                | BOT_SECTIONS_UPDATE_PATH
+                | BOT_SECTIONS_REMOVE_PATH,
             ) => None,
             (Some("GET" | "HEAD"), path) if ON_PATHS.contains(&path) => None,
             (Some("POST"), _) => Some(
-                "POST is owned only for /rpc/capabilities/sourcePresets, /rpc/availability/items, /rpc/availability/set and /rpc/availability/chooseForSpace",
+                "POST is owned only for /rpc/capabilities/sourcePresets, /rpc/availability/items, /rpc/availability/set, /rpc/availability/chooseForSpace, /rpc/botSections/list, /rpc/botSections/create, /rpc/botSections/update and /rpc/botSections/remove",
             ),
             (Some("GET" | "HEAD"), _) => Some(
-                "on is limited to the exact paths /health, /ready, /api/v1/integration-claims, POST /rpc/capabilities/sourcePresets, POST /rpc/availability/items, POST /rpc/availability/set and POST /rpc/availability/chooseForSpace",
+                "on is limited to the exact paths /health, /ready, /api/v1/integration-claims, POST /rpc/capabilities/sourcePresets, POST /rpc/availability/items, POST /rpc/availability/set, POST /rpc/availability/chooseForSpace and the four POST /rpc/botSections/* routes",
             ),
             (Some(_), _) => Some("on accepts only GET, HEAD, and the exact authenticated POSTs"),
             (None, _) => Some("on requires an explicit method"),
@@ -981,6 +1000,59 @@ health = "http://api-health:3110"
     }
 
     #[test]
+    fn bot_sections_accept_only_the_exact_post_targets() {
+        for path in [
+            "/rpc/botSections/list",
+            "/rpc/botSections/create",
+            "/rpc/botSections/update",
+            "/rpc/botSections/remove",
+        ] {
+            let routes = parse_with_health(&format!(
+                "\"POST {path}\" = {{ mode = \"on\", upstream = \"health\" }}\n"
+            ))
+            .unwrap();
+            assert_eq!(routes.entries().len(), 1, "{path}");
+            assert_eq!(
+                routes.upstream("POST", path).unwrap().authority(),
+                "api-health:3110",
+                "{path}"
+            );
+            for (method, other) in [
+                ("GET", path.to_string()),
+                ("HEAD", path.to_string()),
+                ("OPTIONS", path.to_string()),
+                ("PUT", path.to_string()),
+                ("PATCH", path.to_string()),
+                ("DELETE", path.to_string()),
+                ("POST", format!("{path}/")),
+                ("POST", format!("{path}?")),
+                ("POST", format!("{path}?x=1")),
+                ("POST", path.replace("/rpc/", "/RPC/")),
+                ("POST", path.replace("botSections", "BOTSECTIONS")),
+                (
+                    "POST",
+                    path.replacen("/rpc/botSections/", "/rpc/botSections%2F", 1),
+                ),
+                ("POST", path.replace("botSections", "bot%53ections")),
+                ("POST", format!("{path}/extra")),
+                ("POST", format!("/{path}")),
+                (
+                    "POST",
+                    format!(
+                        "/rpc/botSections/../botSections/{}",
+                        &path["/rpc/botSections/".len()..]
+                    ),
+                ),
+            ] {
+                assert!(
+                    routes.upstream(method, &other).is_none(),
+                    "{method} {other} must stay on Node"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn integration_claims_matches_only_the_exact_raw_target() {
         let routes = parse_with_health(
             r#"
@@ -1151,6 +1223,18 @@ head = "http://api-head:3111"
             "POST /rpc/availability/*",
             "POST /rpc/availability/chooseFor",
             "/rpc/availability/chooseForSpace",
+            "GET /rpc/botSections/list",
+            "HEAD /rpc/botSections/list",
+            "OPTIONS /rpc/botSections/list",
+            "PUT /rpc/botSections/create",
+            "POST /rpc/botSections/list/",
+            "POST /RPC/botSections/list",
+            "POST /rpc/botSections%2Flist",
+            "POST /rpc/botSections/*",
+            "POST /rpc/botSections/listX",
+            "POST /rpc/botSections/",
+            "POST /rpc/botSections/list/add",
+            "/rpc/botSections/list",
         ] {
             let text = format!(
                 "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"{key}\" = {{ mode = \"on\", upstream = \"health\" }}\n"

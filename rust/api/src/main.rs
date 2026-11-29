@@ -20,6 +20,7 @@ use rakazo_api_health::auth::AuthClient;
 use rakazo_api_health::availability::{AvailabilityState, OwnedItems};
 use rakazo_api_health::availability_choose::{AvailabilityChooseState, ChoicePlacement};
 use rakazo_api_health::availability_set::{AvailabilitySetState, ItemPlacement};
+use rakazo_api_health::bot_sections::{BotSectionsState, SectionStore};
 use rakazo_api_health::claims::ClaimsState;
 use rakazo_api_health::config::Config;
 use rakazo_api_health::db::Database;
@@ -78,6 +79,7 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
     let availability = availability_state(&config, &database)?;
     let availability_set = availability_set_state(&config, &database)?;
     let availability_choose = availability_choose_state(&config, &database)?;
+    let bot_sections = bot_sections_state(&config, &database)?;
     if check {
         emit_line(&json!({ "event": "check", "ok": true }).to_string());
         return Ok(());
@@ -102,6 +104,7 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
             availability,
             availability_set,
             availability_choose,
+            bot_sections,
         ),
     )
     .with_graceful_shutdown(termination)
@@ -156,6 +159,20 @@ fn availability_choose_state(
     let auth = AuthClient::new(config.internal_session_url(), token)?;
     let choice = ChoicePlacement::from_pool(database.pool(), rls_bypass_key(&config.database_url));
     Ok(Some(AvailabilityChooseState::new(auth, config, choice)?))
+}
+
+/// The bot-section routes mount with the same token and share the pool. Every operation is
+/// tenant-scoped, so they need no bypass key.
+fn bot_sections_state(
+    config: &Config,
+    database: &Database,
+) -> Result<Option<BotSectionsState>, Box<dyn std::error::Error>> {
+    let Some(token) = config.auth_sidecar_token.clone() else {
+        return Ok(None);
+    };
+    let auth = AuthClient::new(config.internal_session_url(), token)?;
+    let sections = SectionStore::from_pool(database.pool());
+    Ok(Some(BotSectionsState::new(auth, config, sections)?))
 }
 
 fn emit_line(line: &str) {
