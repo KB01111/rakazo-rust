@@ -869,6 +869,110 @@ mod tests {
     }
 
     #[test]
+    fn skipped_values_scan_strings_and_scalars_then_find_the_name() {
+        use super::{JsonPathSegment, RepairedString};
+
+        // Past the walker's limit, so skip_value scans all of it. Every escape and structural
+        // character here lives inside a string; a scanner that stops at an escaped quote or counts
+        // a brace would misplace the rest. The inner `name` and lone surrogate must not be recorded.
+        let tricky = r#"{"text":"brace { [ ] } escaped \" backslash \\ unicode \u007b lone \ud800","name":"\ud800","fake":"stop \" ,\"name\":\"\ud800\" still text","number":-1.5e+10,"yes":true,"no":false,"none":null,"nested":[1,{"k":"]}"},[2]]}"#;
+        let body = format!(
+            r#"{{"json":{{"deep":{}{tricky}{},"name":"\ud800"}}}}"#,
+            "[".repeat(200),
+            "]".repeat(200)
+        );
+        assert_eq!(
+            super::repaired_json_strings(body.as_bytes()),
+            [RepairedString {
+                path: vec![
+                    JsonPathSegment::Key("json".to_string()),
+                    JsonPathSegment::Key("name".to_string())
+                ],
+                value: "\u{fffd}".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn the_128th_container_is_walked_and_the_129th_is_skipped() {
+        use super::{JsonPathSegment, RepairedString};
+
+        let name_path = || {
+            vec![
+                JsonPathSegment::Key("json".to_string()),
+                JsonPathSegment::Key("name".to_string()),
+            ]
+        };
+        let run = |arrays: usize| {
+            let deep = format!("{}\"\\ud800\"{}", "[".repeat(arrays), "]".repeat(arrays));
+            let body = format!(r#"{{"json":{{"deep":{deep},"name":"\ud800"}}}}"#);
+            super::repaired_json_strings(body.as_bytes())
+        };
+
+        // The outer object is container 1 and `json` is container 2, so 126 nested arrays put the
+        // marker's array at container 128, which the walker parses, and 127 arrays put it at 129,
+        // which the walker skips. The name after either chain still resolves.
+        let walked = run(126);
+        assert_eq!(walked.len(), 2);
+        let marker = walked
+            .iter()
+            .find(|entry| {
+                entry.path.len() == 128
+                    && entry.path[0] == JsonPathSegment::Key("json".to_string())
+                    && entry.path[1] == JsonPathSegment::Key("deep".to_string())
+                    && entry.path[2..]
+                        .iter()
+                        .all(|segment| *segment == JsonPathSegment::Index(0))
+            })
+            .expect("the 128th container's repaired marker is walked");
+        assert_eq!(marker.value, "\u{fffd}");
+        assert!(walked.iter().any(|entry| entry.path == name_path()));
+
+        assert_eq!(
+            run(127),
+            [RepairedString {
+                path: name_path(),
+                value: "\u{fffd}".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_malformed_skipped_string_is_malformed_without_panicking() {
+        use super::{JsonPathSegment, RepairedString};
+
+        let content_type = HeaderValue::from_static(JSON);
+        // A closed but invalid escape inside the skipped value: the walker still finds the name,
+        // and the main parser rejects the body.
+        let deep = format!("{}\"bad \\q escape\"{}", "[".repeat(200), "]".repeat(200));
+        let body = format!(r#"{{"json":{{"deep":{deep},"name":"\ud800"}}}}"#);
+        assert_eq!(
+            super::repaired_json_strings(body.as_bytes()),
+            [RepairedString {
+                path: vec![
+                    JsonPathSegment::Key("json".to_string()),
+                    JsonPathSegment::Key("name".to_string())
+                ],
+                value: "\u{fffd}".to_string()
+            }]
+        );
+        assert!(matches!(
+            decode_body(Some(&content_type), body.as_bytes()),
+            Decoded::Malformed
+        ));
+
+        // A string ending in a lone backslash consumes to EOF without indexing past the body.
+        let mut body = String::from(r#"{"json":{"deep":"#);
+        body.push_str(&"[".repeat(200));
+        body.push_str(r#""unterminated \" \\"#);
+        assert!(super::repaired_json_strings(body.as_bytes()).is_empty());
+        assert!(matches!(
+            decode_body(Some(&content_type), body.as_bytes()),
+            Decoded::Malformed
+        ));
+    }
+
+    #[test]
     fn escaped_backslashes_and_outside_text_are_untouched() {
         assert_eq!(
             decoded(br#"{"json":{"name":"\\ud800"}}"#),

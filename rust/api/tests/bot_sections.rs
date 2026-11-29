@@ -645,6 +645,23 @@ async fn a_deeply_nested_body_answers_malformed_without_crashing() {
 }
 
 #[tokio::test]
+async fn a_malformed_skipped_string_answers_malformed_and_keeps_serving() {
+    let (store, _) = ok_store();
+    let (route, _stub, _) = start_sections(actor_reply(), store).await;
+    let mut body = String::from(r#"{"json":"#);
+    body.push_str(&"[".repeat(200));
+    body.push_str(r#""unterminated \" \\"#);
+    let response = post_json(&route.base, BOT_SECTIONS_CREATE_PATH, &body).await;
+    assert_eq!(response.status, 400);
+    assert_eq!(
+        std::str::from_utf8(&response.body).unwrap(),
+        r#"{"json":{"defined":false,"code":"BAD_REQUEST","status":400,"message":"Malformed request. Ensure the request body is properly formatted and the 'Content-Type' header is set correctly."}}"#
+    );
+    let after = post_json(&route.base, BOT_SECTIONS_CREATE_PATH, CREATE_INPUT).await;
+    assert_eq!(after.status, 200);
+}
+
+#[tokio::test]
 async fn route_matches_node_validation_envelopes() {
     let (store, _) = ok_store();
     let (route, _stub, _) = start_sections(actor_reply(), store).await;
