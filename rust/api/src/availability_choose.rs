@@ -374,6 +374,8 @@ async fn choose_in_transaction(
     // Node's interactive transaction is opened inside the request's tenant context, so the
     // membership reads run with the actor's selected space even though the target is the new one.
     placement::set_tenant_context(transaction, &request.actor_space_id, &request.user_id).await?;
+    // Plugin parts changes hold this lock while adding parts where the install is placed.
+    placement::lock_owner(transaction, &request.user_id, "plugin").await?;
     placement::assert_own_spaces(
         transaction,
         &request.user_id,

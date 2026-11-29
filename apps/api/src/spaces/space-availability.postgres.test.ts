@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { skillCreateFromTool } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
+import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
-import { createDb, itemSecretIn, runAsSystem, runAsTenant } from "@rakazo/db";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createDb, itemSecretIn, lockOwner, runAsSystem, runAsTenant } from "@rakazo/db";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createAgentSkillsService } from "../bots/agent-skills.js";
 import {
   chooseForSpace,
@@ -240,5 +241,73 @@ describe.skipIf(!enabled)("items available across a user's spaces (PostgreSQL)",
     await rehomeItemsLeaving(prisma, doomed);
     await runAsSystem("availability fixture", () => prisma.space.delete({ where: { id: doomed } }));
     expect(await listedNames(actorIn(work))).toContain("survivor");
+  });
+
+  it("takes the plugin lock before choosing items, behind a plugin-parts writer", async () => {
+    const locked = `avail-locked-${suffix}`;
+    await runAsSystem("availability fixture", () => createSpace(locked, [owner]));
+    const created = await runAsTenant(actorIn(work), () =>
+      skills().create(actorIn(work), { name: "lock-routine", description: "Locked" }),
+    );
+    await runAsTenant(actorIn(work), () =>
+      setAvailability(prisma, actorIn(work), {
+        kind: "skill",
+        id: created.id,
+        allSpaces: false,
+        spaceIds: [work],
+      }),
+    );
+
+    let holderPid!: number;
+    const lockedByHolder = deferred();
+    const hold = deferred();
+    const holder = prisma.$transaction(
+      async (tx) => {
+        const [backend] = await tx.$queryRaw<
+          Array<{ pid: number }>
+        >`SELECT pg_backend_pid() AS pid`;
+        holderPid = backend!.pid;
+        await lockOwner(tx, owner, "plugin");
+        lockedByHolder.resolve();
+        await hold.promise;
+      },
+      { timeout: 20_000 },
+    );
+    // Fail fast if the holder transaction cannot start, instead of hanging on a signal
+    // that will never come.
+    await Promise.race([lockedByHolder.promise, holder]);
+
+    const choosing = runAsTenant(actorIn(locked), () =>
+      chooseForSpace(prisma, actorIn(locked), {
+        spaceId: locked,
+        items: [{ kind: "skill", id: created.id }],
+      }),
+    );
+    choosing.catch(() => undefined);
+    try {
+      // The choose transaction must wait on the same plugin key. A backend waiting on a lock
+      // that this holder owns, running the plugin lock statement, is that wait.
+      await vi.waitFor(
+        async () => {
+          const { rows } = await db.pool.query<{ blocked: number }>(
+            `SELECT count(*)::int AS blocked
+               FROM pg_stat_activity a
+              WHERE a.datname = current_database()
+                AND a.pid <> pg_backend_pid()
+                AND a.wait_event_type = 'Lock'
+                AND $1::int = ANY (pg_blocking_pids(a.pid))
+                AND a.query LIKE '%pg_advisory_xact_lock(hashtextextended%'`,
+            [holderPid],
+          );
+          if (!(rows[0]!.blocked > 0))
+            throw new Error("chooseForSpace never waited on the plugin lock");
+        },
+        { timeout: 5_000, interval: 25 },
+      );
+    } finally {
+      hold.resolve();
+    }
+    await Promise.all([holder, choosing]);
+    expect(await listedNames(actorIn(locked))).toContain("lock-routine");
   });
 });

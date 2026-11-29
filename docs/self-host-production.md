@@ -154,17 +154,28 @@ different from `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, `SANDBOX_SUPERVISOR_TOKEN
 the overlay uses the `!override` tag to replace Caddy's mounted Caddyfile without dropping its data
 volumes.
 
-The edge and the health/claims/RPC service are separate images. The application image does not
-contain them, and a release does not publish them yet. The overlay builds both from the checkout by
-default, with `RAKAZO_EDGE_IMAGE_TAG=local` and `RAKAZO_API_HEALTH_IMAGE_TAG=local`. If you publish
-them, pin the two tags in `.env`; `RAKAZO_IMAGE_TAG` does not cover them.
+The edge and the health/claims/RPC service are separate images. A release publishes them as
+`ghcr.io/kb01111/rakazo/edge` and `ghcr.io/kb01111/rakazo/api-health`. The legacy
+`ghcr.io/elie222/rakazo/...` mirror remains for installs made before the move. The overlay also
+builds both from the checkout when the image is absent, with `RAKAZO_EDGE_IMAGE_TAG=local` and
+`RAKAZO_API_HEALTH_IMAGE_TAG=local`. Set the two image names or tags in `.env` to use a published
+build; `RAKAZO_IMAGE_TAG` does not cover them.
 
-1. Set the token and, if you have published them, the two image tags:
+**If you set `CADDYFILE_PATH`, `Caddyfile.edge` is not a substitute.** A Cloudflare or other custom
+Caddyfile carries `trusted_proxies`, `client_ip_headers CF-Connecting-IP`, the `cloudflare_only`
+origin allowlist, and `:80` blocks. Copy that file, add `Caddyfile.edge`'s `@rust` matcher and
+`handle @rust` block, and set `EDGE_CADDYFILE_PATH` to the copy.
+`Caddyfile.cloudflare.edge.example` is the Cloudflare template. Otherwise enabling this overlay
+silently drops those protections.
+
+1. Set the token and choose the published images or a source build:
 
 ```env
 RAKAZO_AUTH_SIDECAR_TOKEN=replace-with-32-plus-random-characters
-RAKAZO_EDGE_IMAGE_TAG=local
-RAKAZO_API_HEALTH_IMAGE_TAG=local
+# Published from the release workflow:
+RAKAZO_EDGE_IMAGE_TAG=<release-tag>
+RAKAZO_API_HEALTH_IMAGE_TAG=<release-tag>
+# Or leave the tags at local to build both from this checkout.
 ```
 
 2. Build and start the API with the sidecar, then the two new services. Caddy stays on its current
@@ -244,7 +255,9 @@ token and `TRUSTED_PROXIES=caddy,edge`, which is harmless while Caddy points at 
 
 - Keep Caddy on `Caddyfile.edge` and turn every edge route off with
   `infra/compose/edge-prod-off.toml`. Caddy still sends the exact targets to the edge, and the edge
-  forwards them to Node:
+  forwards them to Node. `Caddyfile.edge` looks up the edge address again every second, so recreating
+  the edge needs no Caddy reload when its address changes. A custom Caddyfile that keeps a static
+  `edge:3100` upstream needs a Caddy reload after the address changes:
 
 ```bash
 RAKAZO_EDGE_ROUTES=/etc/rakazo/edge-prod-off.toml \
@@ -259,13 +272,15 @@ rehearses this switch with the same file.
 
 ### Limits and caveats
 
-- One edge replica. The edge is stateless, but Caddy resolves the `edge` service name to one
-  address. A second replica needs a load balancer and every edge address in `TRUSTED_PROXIES`.
-  Do not use `docker compose up --scale edge=2`.
+- One edge replica is the supported cutover. The edge is stateless, and Caddy looks its address up
+  again every second, but a second replica needs a load balancer and every edge address in
+  `TRUSTED_PROXIES`. Do not use `docker compose up --scale edge=2` until that is proven.
 - The API resolves `caddy` and `edge` once and refreshes those hostnames every 30 seconds. After
   the first enable, or after an edge recreate that changes its address, wait 30 seconds or restart
   the API so client addresses keep the edge as a trusted hop. Responses stay correct during the
-  window; only forwarded client identity can be attributed to the edge.
+  window; only forwarded client identity can be attributed to the edge. Caddy itself needs no
+  reload: `Caddyfile.edge` uses `dynamic multi` with `a edge 3100` and `a api 3100`, both refreshed
+  every second, so the edge address and the API fallback follow their containers.
 - `/ready` stays on web, as `Caddyfile.prod` sends it today, because per-replica readiness is
   unresolved. The Rust service's own readiness still asks Node for `degraded`.
 - The overlay keeps the production TLS setup, security headers, access-log redaction, compression,

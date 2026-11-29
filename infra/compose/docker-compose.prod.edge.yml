@@ -12,9 +12,14 @@
 # web fallback; only its Caddyfile mount changes to Caddyfile.edge. The edge is one stateless
 # replica, publishes no port, and falls back to Node only when Caddy cannot reach it.
 #
-# The edge and api-health images are not in the application image. Until a release publishes them,
-# this overlay's build targets build both from the checkout. Pin RAKAZO_EDGE_IMAGE_TAG and
-# RAKAZO_API_HEALTH_IMAGE_TAG once they are published.
+# The edge and api-health images are not in the application image. A release publishes both under
+# ghcr.io/kb01111/rakazo/...; the legacy ghcr.io/elie222/rakazo/... mirror remains for installs made
+# before the move. This overlay defaults to the primary names and still builds both from the
+# checkout when the image is absent.
+#
+# If CADDYFILE_PATH names a Cloudflare or other custom Caddyfile, Caddyfile.edge is not a substitute.
+# Copy the custom file, add Caddyfile.edge's @rust matcher and handle block, and set
+# EDGE_CADDYFILE_PATH to that copy. Caddyfile.cloudflare.edge.example is the Cloudflare template.
 #
 # Rollback by removing this file from the Compose invocation and recreating Caddy only:
 #   docker compose --env-file .env -f infra/compose/docker-compose.prod.yml \
@@ -29,7 +34,7 @@ x-logging: &logging
 
 services:
   api-health:
-    image: ${RAKAZO_API_HEALTH_IMAGE:-ghcr.io/elie222/rakazo/api-health}:${RAKAZO_API_HEALTH_IMAGE_TAG:-local}
+    image: ${RAKAZO_API_HEALTH_IMAGE:-ghcr.io/kb01111/rakazo/api-health}:${RAKAZO_API_HEALTH_IMAGE_TAG:-local}
     build:
       context: ../..
       dockerfile: infra/compose/Dockerfile
@@ -77,7 +82,7 @@ services:
       start_period: 10s
 
   edge:
-    image: ${RAKAZO_EDGE_IMAGE:-ghcr.io/elie222/rakazo/edge}:${RAKAZO_EDGE_IMAGE_TAG:-local}
+    image: ${RAKAZO_EDGE_IMAGE:-ghcr.io/kb01111/rakazo/edge}:${RAKAZO_EDGE_IMAGE_TAG:-local}
     build:
       context: ../..
       dockerfile: infra/compose/Dockerfile

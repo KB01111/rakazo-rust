@@ -49,7 +49,10 @@ test("Caddyfile.edge keeps the production site block and a proved fallback", () 
     "encode zstd gzip",
     "import api",
     "reverse_proxy web:5173",
-    "to edge:3100 api:3100",
+    "dynamic multi",
+    "a edge 3100",
+    "a api 3100",
+    "refresh 1s",
     "lb_policy first",
     "lb_retries 2",
     "lb_try_duration 5s",
@@ -60,6 +63,25 @@ test("Caddyfile.edge keeps the production site block and a proved fallback", () 
     assert.ok(config.includes(line), `Caddyfile.edge is missing ${line}`);
   }
   assert.ok(!read("infra/compose/Caddyfile.prod").includes("@rust"));
+  assert.ok(config.includes("Do not use this file as a drop-in replacement"));
+});
+
+test("the Cloudflare edge example keeps the CDN protections and the rust route", () => {
+  const config = read("infra/compose/Caddyfile.cloudflare.edge.example");
+  for (const line of [
+    "trusted_proxies static",
+    "client_ip_headers CF-Connecting-IP",
+    "(cloudflare_only)",
+    "import cloudflare_only",
+    ":80 {",
+    "dynamic multi",
+    "a edge 3100",
+    "a api 3100",
+    "lb_policy first",
+  ]) {
+    assert.ok(config.includes(line), `the Cloudflare edge example is missing ${line}`);
+  }
+  assert.match(config, /^\t@rust `(.+)`$/m);
 });
 
 test("edge-prod.toml turns only the six routes on and leaves /ready off", () => {
@@ -101,9 +123,13 @@ test("the production overlay is opt-in, unprivileged, and swaps only the Caddyfi
   const overlay = read("infra/compose/docker-compose.prod.edge.yml");
   assert.ok(overlay.includes("Caddyfile.edge"));
   assert.ok(overlay.includes("RAKAZO_AUTH_SIDECAR_TOKEN"));
+  assert.ok(overlay.includes("CADDYFILE_PATH"));
+  assert.ok(read("infra/compose/Caddyfile.edge").includes("Caddyfile.cloudflare.edge.example"));
   assert.ok(overlay.includes("TRUSTED_PROXIES: caddy,edge"));
   assert.ok(overlay.includes("edge-prod.toml"));
   assert.ok(overlay.includes("edge-prod-off.toml"));
+  assert.ok(overlay.includes("ghcr.io/kb01111/rakazo/edge"));
+  assert.ok(overlay.includes("ghcr.io/kb01111/rakazo/api-health"));
   assert.ok(
     overlay.includes(`RAKAZO_EDGE_ROUTES: \${RAKAZO_EDGE_ROUTES:-/etc/rakazo/edge-prod.toml}`),
   );

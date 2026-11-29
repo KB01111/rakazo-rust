@@ -45,6 +45,7 @@ verify-report
 .context
 .claude
 .deepsec
+.superpowers
 .tmp
 .playwright-cli
 .deploy.lock

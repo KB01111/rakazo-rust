@@ -2,6 +2,12 @@
 # the six raw targets the Rust edge owns. Deploy it only through docker-compose.prod.edge.yml;
 # Caddyfile.prod stays the default and nothing here moves traffic by itself.
 #
+# Do not use this file as a drop-in replacement for a custom Caddyfile such as
+# Caddyfile.cloudflare.example. It has no CDN trusted_proxies, no CF-Connecting-IP handling, no
+# cloudflare_only origin allowlist, and no :80 blocks. Copy the custom file, add this @rust matcher
+# and handle block, and point EDGE_CADDYFILE_PATH at the copy. Caddyfile.cloudflare.edge.example is
+# the template for a Cloudflare deployment.
+#
 # The @rust matcher compares the raw request URI, not the decoded path, so a query string, a trailing
 # slash, an encoded character, a dot segment, or a mixed-case path never matches and stays on Node
 # or web exactly as today. One matcher keeps the two method families from crossing: a GET on an
@@ -70,14 +76,23 @@
 		Referrer-Policy no-referrer
 	}
 
-	# The exact raw targets. `first` prefers the edge; a refused connection is retried against the
+	# The exact raw targets. The edge and API addresses are looked up again every second, so
+	# recreating the edge needs no Caddy reload when its address changes. The API is the second
+	# dynamic upstream: `first` prefers the edge, and a refused connection is retried against the
 	# API within the try duration, while a 5xx from a live edge is never retried. `fail_duration`
 	# sets only a failed dial aside, so the live edge stays authoritative. The edge is one replica;
 	# a second one needs a load balancer so the API can trust every edge address.
 	@rust `({method} == "GET" || {method} == "HEAD") && ({uri} == "/health" || {uri} == "/api/v1/integration-claims") || {method} == "POST" && ({uri} == "/rpc/capabilities/sourcePresets" || {uri} == "/rpc/availability/items" || {uri} == "/rpc/availability/set" || {uri} == "/rpc/availability/chooseForSpace")`
 	handle @rust {
 		reverse_proxy {
-			to edge:3100 api:3100
+			dynamic multi {
+				a edge 3100 {
+					refresh 1s
+				}
+				a api 3100 {
+					refresh 1s
+				}
+			}
 			lb_policy first
 			lb_retries 2
 			lb_try_duration 5s

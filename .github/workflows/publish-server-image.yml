@@ -78,6 +78,14 @@ jobs:
           - name: computer
             dockerfile: infra/sandboxes/computer/Dockerfile
             context: infra/sandboxes/computer
+          - name: edge
+            dockerfile: infra/compose/Dockerfile
+            context: .
+            target: edge
+          - name: api-health
+            dockerfile: infra/compose/Dockerfile
+            context: .
+            target: api-health
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -93,6 +101,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
           push: false
           load: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -143,7 +152,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [app, updater, computer]
+        name: [app, updater, computer, edge, api-health]
         arch: [amd64, arm64]
         include:
           # Only the updater image contains the Docker CLI; the application image stays unprivileged.
@@ -157,6 +166,14 @@ jobs:
           - name: computer
             dockerfile: infra/sandboxes/computer/Dockerfile
             context: infra/sandboxes/computer
+          - name: edge
+            dockerfile: infra/compose/Dockerfile
+            context: .
+            target: edge
+          - name: api-health
+            dockerfile: infra/compose/Dockerfile
+            context: .
+            target: api-health
           - arch: amd64
             runner: ubuntu-latest
           - arch: arm64
@@ -183,6 +200,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
           platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
           # A fork can publish only to its own namespace; no credential can redirect this value.
@@ -233,6 +251,8 @@ jobs:
       app: ${{ steps.depot.outputs.app }}
       updater: ${{ steps.depot.outputs.updater }}
       computer: ${{ steps.depot.outputs.computer }}
+      edge: ${{ steps.depot.outputs.edge }}
+      api-health: ${{ steps.depot.outputs.api-health }}
     concurrency:
       group: publish-image-${{ github.ref }}-${{ matrix.name }}
       cancel-in-progress: false
@@ -250,6 +270,14 @@ jobs:
           - name: computer
             dockerfile: infra/sandboxes/computer/Dockerfile
             context: infra/sandboxes/computer
+          - name: edge
+            dockerfile: infra/compose/Dockerfile
+            context: .
+            target: edge
+          - name: api-health
+            dockerfile: infra/compose/Dockerfile
+            context: .
+            target: api-health
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -274,6 +302,7 @@ jobs:
           project: ${{ vars.DEPOT_PROJECT_ID }}
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
           labels: ${{ steps.meta.outputs.labels }}
           # A fork can publish only to its own namespace; no credential can redirect this value.
@@ -345,6 +374,8 @@ jobs:
           - name: app
           - name: updater
           - name: computer
+          - name: edge
+          - name: api-health
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:

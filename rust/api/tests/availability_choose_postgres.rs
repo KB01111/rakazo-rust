@@ -6,6 +6,7 @@
 //! places an install and then conflicts a later skill, proving the whole batch is one transaction.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use rakazo_api_health::availability::AvailabilityKind;
 use rakazo_api_health::availability_choose::{ChoicePlacement, ChooseRequest, ChosenItem};
@@ -14,7 +15,7 @@ use rakazo_api_health::config::{Config, DATABASE_URL_ENV, INTERNAL_URL_ENV};
 use rakazo_api_health::db::Database;
 use rakazo_api_health::rls::rls_bypass_key;
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
 
 const CLOSED_INTERNAL: &str = "http://127.0.0.1:1";
 
@@ -483,5 +484,66 @@ async fn a_later_conflict_rolls_back_every_placed_item() {
         "a multi-space install's secret must be account-scoped"
     );
 
+    cleanup(&pool, &bypass_key, &fixture).await;
+}
+
+#[tokio::test]
+async fn choose_takes_the_plugin_lock_before_placing_items() {
+    let Some(database_url) = real_database_url() else {
+        eprintln!(
+            "skipping: set RAKAZO_API_TEST_DATABASE_URL to a disposable migrated PostgreSQL database"
+        );
+        return;
+    };
+    let bypass_key = rls_bypass_key(&database_url);
+    let config = config(&database_url);
+    let database = Database::new(&config).unwrap();
+    let pool = database.pool();
+    let fixture = seed(&pool, &bypass_key, "lock", &["lock-a", "lock-b"]).await;
+    seed_skill(
+        &pool,
+        &bypass_key,
+        &fixture,
+        "lock-skill",
+        "Lock Skill",
+        "lock-a",
+    )
+    .await;
+
+    // A plugin-parts writer holds the owner's plugin lock. The batch must wait on it before it
+    // reads or places anything, exactly as Node's chooseForSpace now does.
+    let mut holder = PgConnection::connect(&database_url).await.unwrap();
+    let mut holder_transaction = holder.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("plugin:{}", fixture.user_id))
+        .execute(&mut *holder_transaction)
+        .await
+        .unwrap();
+
+    let choice = ChoicePlacement::from_pool(pool.clone(), bypass_key.clone());
+    let request = choose(
+        &fixture,
+        "lock-b",
+        &[("lock-skill", AvailabilityKind::Skill)],
+    );
+    let mut choosing = Box::pin(choice.apply(request));
+
+    // The only external lock this transaction can wait on is the plugin lock the holder owns.
+    let blocked = tokio::time::timeout(Duration::from_millis(500), &mut choosing).await;
+    assert!(
+        blocked.is_err(),
+        "chooseForSpace completed while the plugin lock was held"
+    );
+
+    holder_transaction.rollback().await.unwrap();
+    choosing.await.unwrap();
+
+    let placed = snapshot(&pool, &bypass_key, &fixture.user_id).await;
+    assert!(
+        placed["skillSpaces"].as_array().unwrap().iter().any(|row| {
+            row["skillId"] == json!("lock-skill") && row["spaceId"] == json!("lock-b")
+        }),
+        "the skill did not gain the target space after the lock was released: {placed}"
+    );
     cleanup(&pool, &bypass_key, &fixture).await;
 }

@@ -149,15 +149,21 @@ because a Space can have more than one account for the same app.
 
 ## Published images and tags
 
-`.github/workflows/publish-server-image.yml` publishes to `ghcr.io/<owner>/<repo>/…`, derived from
-`${{ github.repository }}` rather than hardcoded, so a fork's CI fills the fork's own namespace. For
-this repository that is:
+`.github/workflows/publish-server-image.yml` publishes this repository's images to
+`ghcr.io/kb01111/rakazo/...`. The legacy `ghcr.io/elie222/rakazo/...` mirror remains for installs
+made before the move. For this repository that is:
 
-| Image                             | Contents                                                                |
-| --------------------------------- | ----------------------------------------------------------------------- |
-| `ghcr.io/elie222/rakazo/app`      | api, worker, web, and sandbox supervisor — one image, multiple commands |
-| `ghcr.io/elie222/rakazo/computer` | Linux desktop used as each bot computer                                 |
-| `ghcr.io/elie222/rakazo/updater`  | the updater sidecar, plus the Docker CLI                                |
+| Image                               | Contents                                                                |
+| ----------------------------------- | ----------------------------------------------------------------------- |
+| `ghcr.io/kb01111/rakazo/app`        | api, worker, web, and sandbox supervisor — one image, multiple commands |
+| `ghcr.io/kb01111/rakazo/computer`   | Linux desktop used as each bot computer                                 |
+| `ghcr.io/kb01111/rakazo/updater`    | the updater sidecar, plus the Docker CLI                                |
+| `ghcr.io/kb01111/rakazo/edge`       | the opt-in transport-only Rust edge                                     |
+| `ghcr.io/kb01111/rakazo/api-health` | the opt-in health, claims, and availability service                     |
+
+The opt-in production edge overlay defaults to these names and also builds `edge` and `api-health`
+from a checkout when the image is absent. `RAKAZO_EDGE_IMAGE_TAG` and
+`RAKAZO_API_HEALTH_IMAGE_TAG` are separate from `RAKAZO_IMAGE_TAG`.
 
 `infra/compose/docker-compose.images.yml` is the no-checkout path for those app and computer tags
 plus Postgres. The supervisor runs from the app image on the internal network only (not a separate

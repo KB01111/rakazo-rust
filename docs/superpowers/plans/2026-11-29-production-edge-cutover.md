@@ -19,12 +19,12 @@ Exact raw targets only:
 
 ## Architecture
 
-- `infra/compose/Caddyfile.edge`: the `Caddyfile.prod` site block with one named `@rust` CEL expression matcher over the raw `{uri}`, not the decoded `{path}`. This keeps queries, trailing slashes, encoded characters, dot segments, and mixed case off the edge without a second matcher. A `handle @rust` before `handle @api` sends the edge first, with `to edge:3100 api:3100`, `lb_policy first`, `lb_retries 2`, `lb_try_duration 5s`, `lb_try_interval 250ms`, and `fail_duration 2s`. A connection failure is retried against Node inside the try duration; a 5xx from a live edge is never retried. TLS, security headers, access-log redaction, compression, `import api`, and the web fallback are copied unchanged.
+- `infra/compose/Caddyfile.edge`: the `Caddyfile.prod` site block with one named `@rust` CEL expression matcher over the raw `{uri}`, not the decoded `{path}`. This keeps queries, trailing slashes, encoded characters, dot segments, and mixed case off the edge without a second matcher. A `handle @rust` before `handle @api` sends the edge first, with `dynamic multi { a edge 3100; a api 3100 }` refreshed every second, `lb_policy first`, `lb_retries 2`, `lb_try_duration 5s`, `lb_try_interval 250ms`, and `fail_duration 2s`. A connection failure is retried against Node inside the try duration; a 5xx from a live edge is never retried. TLS, security headers, access-log redaction, compression, `import api`, and the web fallback are copied unchanged.
 - `infra/compose/edge-prod.toml`: `node = "http://api:3100"`, `health = "http://api-health:3110"`, the six exact routes `on`, `/ready` off.
 - `infra/compose/edge-prod-off.toml`: the one-config rollback. Same upstreams, every route off.
 - `infra/compose/docker-compose.prod.edge.yml`: an overlay on `docker-compose.prod.yml` that adds `api-health` and `edge` (read-only, cap_drop ALL, no-new-privileges, no published port, depends on API health), sets `RAKAZO_AUTH_SIDECAR_TOKEN` and `TRUSTED_PROXIES=caddy,edge` on `api`, and replaces only Caddy's mounted Caddyfile with `Caddyfile.edge` using `volumes: !override`. The base production Compose and `Caddyfile.prod` do not change. `!override` needs Compose 2.24.4 or newer. The base `caddydata` and `caddyconfig` mounts stay.
 - The sidecar token is an operator secret (32+ characters), set only when enabling the overlay. Without it, the overlay refuses to start rather than serving Rust 404s for the authenticated routes.
-- Images: the application image contains neither `edge` nor `api-health`. The overlay carries `build` targets for source checkouts, with `RAKAZO_EDGE_IMAGE_TAG` and `RAKAZO_API_HEALTH_IMAGE_TAG` defaulting to `local`. A release does not publish the two images yet; publishing them is a known gate item, not a change in this cutover.
+- Images: the application image contains neither `edge` nor `api-health`. The overlay carries `build` targets for source checkouts, with `RAKAZO_EDGE_IMAGE_TAG` and `RAKAZO_API_HEALTH_IMAGE_TAG` defaulting to `local`. A release publishes both under `ghcr.io/kb01111/rakazo/...`; the legacy `ghcr.io/elie222/rakazo/...` mirror remains for installs made before the move. The overlay defaults to the published names and still builds when the image is absent.
 
 ## Failover and trust
 
@@ -56,7 +56,7 @@ Deploy order: rebuild and start `api` with the sidecar, then `api-health` and `e
 - Validate and adapt `Caddyfile.edge` in the pinned Caddy image.
 - Render `docker-compose.prod.edge.yml` with synthetic values (`docker compose config`) and assert the base production file is unchanged when the overlay is absent.
 - Add `infra/compose/docker-compose.edge-production-preview.yml`: the topology stack plus `caddy-edge` (Caddyfile.edge, `RAKAZO_HOST=:8080`, host port 3201) and the topology edge using `edge-prod.toml`.
-- Add `pnpm test:edge-production` (testkit CLI). It builds stale images, starts base plus overlay, waits, seeds claims, runs the gate through Caddy and direct Node, stops the edge and proves the Node fallback, restarts it and proves Rust ownership, checks the access-log canaries, writes `rust/edge/report/edge-production-proof.json` with `--report`, and always tears down.
+- Add `pnpm test:edge-production` (testkit CLI). It builds stale images, starts base plus overlay, waits, seeds claims, runs the gate through Caddy and direct Node, stops the edge and proves the Node fallback, recreates it at a forced different address for the all-off rollback and again for the live restore, proves the restore returns Rust through the new address, checks the access-log canaries, writes `rust/edge/report/edge-production-proof.json` with `--report`, and always tears down.
 - Preserve the existing topology and Caddy-preview gates unchanged.
 - Add `scripts/checks/edge-production-config.test.mjs` for the matcher, route tables, overlay hardening, and preview listener.
 - `pnpm checks` scans every Caddyfile for `/internal`; `Caddyfile.edge` keeps it absent.
@@ -89,8 +89,23 @@ The live preview proof passed on 2026-11-29. The rebuilt images ran:
 - Rust mode: 35/35 checks, covering the exact `/health` and claims bodies and HEAD, all four no-session 401s, all four untrusted-Origin 403s, the Node fallback forms, and the API-shaped `/internal/*` 404. Every Rust row carried the ownership marker (no `x-voice-id`; the RPC refusals exposed exactly `x-rakazo-build`).
 - Stopped edge: 35/35 checks with `EDGE_GATE_EXPECT=node`; every exact target fell back to Node.
 - Restart: 35/35 Rust-owned checks again.
-- All-off rollback: recreating only the edge with `edge-prod-off.toml` left Caddy and the edge image unchanged and sent every exact target to Node (35/35).
+- All-off rollback: recreating only the edge with `edge-prod-off.toml` at a forced different address left Caddy and the edge image unchanged and sent every exact target to Node (35/35). The live restore then recreated the edge at another forced address and returned every exact target to Rust (35/35), proving Caddy refreshed the dynamic upstream.
 - Access log: the six redaction classes, `token=REDACTED`, and the synthetic canaries passed.
 - Evidence: `rust/edge/report/edge-production-proof.json`.
 
-`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --locked` pass for `rust/edge` (102 tests) and `rust/api` (132 tests). `node --check`, the testkit typecheck, `pnpm checks` (170/170), `docker compose ... config`, and `caddy validate`/`adapt` pass. `pnpm test:edge-topology --skip-build` and `pnpm test:edge-preview --skip-build` pass unchanged. `git diff --check` is clean.
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --locked` pass for `rust/edge` (102 tests) and `rust/api` (133 tests). `node --check`, the testkit typecheck, `pnpm checks` (171/171), `docker compose ... config`, and `caddy validate`/`adapt` pass. `pnpm test:edge-topology --skip-build` and `pnpm test:edge-preview --skip-build` pass unchanged. `git diff --check` is clean.
+
+## Round 2 review fixes
+
+- `chooseForSpace` now takes the `plugin:<userId>` advisory lock on both sides. Node's transaction locks before `assertOwnSpaces`; Rust's `choose_in_transaction` locks after the tenant context and before the membership read. A Node real-PostgreSQL test holds the same lock in a competing transaction and observes the batch backend waiting on it; a Rust real-PostgreSQL test keeps the choose future pending while the same lock is held and completes it after release. The choose parity script remains byte- and row-equal, and the route stays enabled.
+- `Caddyfile.edge` uses `dynamic multi` with `a edge 3100` and `a api 3100` refreshed every second, so a recreated edge at a new address is picked up without a Caddy reload and the API remains the retry fallback. The harness holds every earlier edge address with temporary containers, so both the all-off and live-restore recreates get an address Caddy has never seen. It records both addresses and requires the restore gate to return Rust through the new address.
+- A custom or Cloudflare `CADDYFILE_PATH` must be copied with the `@rust` block and selected with `EDGE_CADDYFILE_PATH`; `Caddyfile.cloudflare.edge.example` preserves `trusted_proxies`, `CF-Connecting-IP`, `cloudflare_only`, and the `:80` blocks. The warning appears in the docs, `.env.example`, `Caddyfile.edge`, and the overlay comment.
+- The release publish workflow now builds and publishes `edge` and `api-health` with their Dockerfile targets in the validate, native build, Depot, and publish matrices, and the dependency-security scan includes both images. The overlay defaults to `ghcr.io/kb01111/rakazo/edge` and `ghcr.io/kb01111/rakazo/api-health` and keeps the source-build fallback.
+
+### Round 2 results
+
+- `cargo test --manifest-path rust/api/Cargo.toml --locked` with the local database passes, including the plugin-lock wait case.
+- `VERIFY_DATABASE=1` on `apps/api/src/spaces/space-availability.postgres.test.ts` passes, including the Node plugin-lock wait case.
+- `node --import=tsx --test apps/api/scripts/availability-choose-parity.test.mjs` remains green against local PostgreSQL 18.
+- `pnpm test:edge-production` and the `--skip-build --report` run pass the four gates and the forced-address rollback/restore assertions. The final report recorded `172.18.0.8` → `172.18.0.10` → `172.18.0.11` with both forced flags true; evidence is `rust/edge/report/edge-production-proof.json`.
+- `pnpm test:edge-topology --skip-build`, `pnpm test:edge-preview --skip-build`, the testkit typecheck, `pnpm checks`, Caddy validation/adaptation, and `docker compose config` remain clean.

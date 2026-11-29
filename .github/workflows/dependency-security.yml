@@ -98,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [app, computer, updater]
+        image: [app, computer, updater, edge, api-health]
         arch: [amd64, arm64]
         tag: ${{ fromJSON(needs.image-tags.outputs.tags) }}
     steps:

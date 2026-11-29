@@ -108,11 +108,41 @@ describe("server image publish workflow", () => {
     for (const step of after.filter((step) => step.id !== "depot")) {
       expect(step.if).toContain("steps.build.outcome == 'success'");
     }
-    expect(Object.keys(depot.outputs ?? {}).sort()).toEqual(["app", "computer", "updater"]);
+    expect(Object.keys(depot.outputs ?? {}).sort()).toEqual([
+      "api-health",
+      "app",
+      "computer",
+      "edge",
+      "updater",
+    ]);
     const fallback = workflow.jobs.build;
     expect(fallback.needs).toEqual(["build-depot"]);
     expect(fallback.if).toContain("!cancelled()");
     expect(fallback.if).toContain("contains(needs.build-depot.outputs.*, 'failed')");
+  });
+
+  it("builds and publishes the edge and api-health build targets", () => {
+    for (const job of [
+      workflow.jobs.validate,
+      workflow.jobs.build,
+      workflow.jobs["build-depot"],
+      workflow.jobs.publish,
+    ]) {
+      const names = (job.strategy?.matrix?.include ?? []).map((entry) => entry.name);
+      expect(names).toContain("edge");
+      expect(names).toContain("api-health");
+    }
+    for (const job of [workflow.jobs.validate, workflow.jobs.build, workflow.jobs["build-depot"]]) {
+      const include = job.strategy?.matrix?.include ?? [];
+      expect(include.find((entry) => entry.name === "edge")?.target).toBe("edge");
+      expect(include.find((entry) => entry.name === "api-health")?.target).toBe("api-health");
+      const build = job.steps.find(
+        (step) =>
+          step.uses?.startsWith("docker/build-push-action@") ||
+          step.uses?.startsWith("depot/build-push-action@"),
+      );
+      expect(build?.with?.target).toBe("$" + "{{ matrix.target }}");
+    }
   });
 
   it("checks credentials before publishing Depot tags or making native digests available", () => {
