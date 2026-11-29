@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:14660",
+  "origin": "http://127.0.0.1:5449",
   "steps": {
     "health": {
       "edgeHealth": 200,
@@ -250,7 +250,7 @@
       "afterAbort": 200
     },
     "export": {
-      "bytes": 2396,
+      "bytes": 2401,
       "entries": 4,
       "type": "application/zip",
       "disposition": "attachment; filename=\"rakazo-export-2026-11-29.zip\""

@@ -7,6 +7,8 @@
 //! A sidecar outage is Node's Hono plain-text 503; a database outage inside the handler is the
 //! oRPC JSON 503 with `Retry-After`, as Node's RPC route adds it after marking the outage.
 
+use std::collections::HashMap;
+
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -373,7 +375,7 @@ fn hex4(bytes: &[u8]) -> Option<u16> {
 }
 
 /// One segment of a JSON path to a repaired string.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum JsonPathSegment {
     Key(String),
     Index(usize),
@@ -386,25 +388,50 @@ pub struct RepairedString {
     pub value: String,
 }
 
-/// Walks the body and records only the strings that contained an unpaired surrogate escape, with
-/// their JSON path. The update route needs the `json.name` path specifically: Node strips unknown
-/// keys before its same-name comparison, and a repaired value elsewhere must not change that.
+/// A JSON string token's final occurrence at one path, and whether its lone surrogate was repaired.
+/// Duplicate keys keep their last occurrence, as `serde_json` and `JSON.parse` do.
+struct PathValue {
+    path: Vec<JsonPathSegment>,
+    value: String,
+    repaired: bool,
+}
+
+/// The deepest nesting this walker follows. `serde_json` rejects a deeper body before the route
+/// sees it; stopping here keeps this pre-pass from recursing into the same deep body first.
+const MAX_REPAIR_DEPTH: usize = 64;
+
+/// Walks the body and records the final string occurrence at each JSON path that contained an
+/// unpaired surrogate escape. The update route needs the `json.name` path specifically: Node strips
+/// unknown keys before its same-name comparison, and a repaired value elsewhere must not change
+/// that. A later duplicate key replaces an earlier one, matching both parsers.
 fn repaired_json_strings(body: &[u8]) -> Vec<RepairedString> {
     let mut parser = JsonStrings {
         body,
         index: 0,
         path: Vec::new(),
-        repaired: Vec::new(),
+        values: Vec::new(),
+        positions: HashMap::new(),
+        depth: 0,
     };
     parser.value();
-    parser.repaired
+    parser
+        .values
+        .into_iter()
+        .filter(|entry| entry.repaired)
+        .map(|entry| RepairedString {
+            path: entry.path,
+            value: entry.value,
+        })
+        .collect()
 }
 
 struct JsonStrings<'a> {
     body: &'a [u8],
     index: usize,
     path: Vec<JsonPathSegment>,
-    repaired: Vec<RepairedString>,
+    values: Vec<PathValue>,
+    positions: HashMap<Vec<JsonPathSegment>, usize>,
+    depth: usize,
 }
 
 impl JsonStrings<'_> {
@@ -421,16 +448,23 @@ impl JsonStrings<'_> {
     fn value(&mut self) {
         self.skip_whitespace();
         match self.peek() {
-            Some(b'{') => self.object(),
-            Some(b'[') => self.array(),
+            Some(b'{') => {
+                if !self.enter() {
+                    return;
+                }
+                self.object();
+                self.depth -= 1;
+            }
+            Some(b'[') => {
+                if !self.enter() {
+                    return;
+                }
+                self.array();
+                self.depth -= 1;
+            }
             Some(b'"') => {
-                if let Some((value, repaired)) = self.string()
-                    && repaired
-                {
-                    self.repaired.push(RepairedString {
-                        path: self.path.clone(),
-                        value,
-                    });
+                if let Some((value, repaired)) = self.string() {
+                    self.record(value, repaired);
                 }
             }
             Some(b'-' | b'0'..=b'9') => self.number(),
@@ -439,6 +473,32 @@ impl JsonStrings<'_> {
             Some(b'n') => self.literal(b"null"),
             _ => {}
         }
+    }
+
+    /// Whether another nesting level is within the walker's depth limit.
+    fn enter(&mut self) -> bool {
+        if self.depth >= MAX_REPAIR_DEPTH {
+            return false;
+        }
+        self.depth += 1;
+        true
+    }
+
+    /// Keeps one entry per path; the last occurrence wins, including whether it was repaired.
+    fn record(&mut self, value: String, repaired: bool) {
+        if let Some(position) = self.positions.get(&self.path) {
+            let entry = &mut self.values[*position];
+            entry.value = value;
+            entry.repaired = repaired;
+            return;
+        }
+        let position = self.values.len();
+        self.values.push(PathValue {
+            path: self.path.clone(),
+            value,
+            repaired,
+        });
+        self.positions.insert(self.path.clone(), position);
     }
 
     fn object(&mut self) {
@@ -674,6 +734,57 @@ mod tests {
             super::repaired_json_strings(br#"{"json":{"name":"\ud83d\ude00"}}"#),
             Vec::<RepairedString>::new()
         );
+    }
+
+    #[test]
+    fn duplicate_paths_follow_the_last_occurrence() {
+        use super::{JsonPathSegment, RepairedString};
+
+        let name_path = || {
+            vec![
+                JsonPathSegment::Key("json".to_string()),
+                JsonPathSegment::Key("name".to_string()),
+            ]
+        };
+        // First repaired, last normal: the last occurrence wins and is not repaired.
+        assert_eq!(
+            super::repaired_json_strings(br#"{"json":{"name":"\ud800","name":"\uFFFD"}}"#),
+            Vec::<RepairedString>::new()
+        );
+        // First normal, last repaired: the repaired final occurrence is recorded.
+        assert_eq!(
+            super::repaired_json_strings(br#"{"json":{"name":"\uFFFD","name":"\ud800"}}"#),
+            [RepairedString {
+                path: name_path(),
+                value: "\u{fffd}".to_string()
+            }]
+        );
+        // A duplicate outer `json` key follows its last object, as both parsers do.
+        assert_eq!(
+            super::repaired_json_strings(br#"{"json":{"name":"\ud800"},"json":{"name":"\uFFFD"}}"#),
+            Vec::<RepairedString>::new()
+        );
+        assert_eq!(
+            super::repaired_json_strings(br#"{"json":{"name":"\uFFFD"},"json":{"name":"\ud800"}}"#),
+            [RepairedString {
+                path: name_path(),
+                value: "\u{fffd}".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_deeply_nested_body_is_malformed_without_deep_recursion() {
+        let depth = 10_000;
+        let mut body = String::from(r#"{"json":"#);
+        body.push_str(&"[".repeat(depth));
+        body.push_str(&"]".repeat(depth));
+        body.push('}');
+        let content_type = HeaderValue::from_static(JSON);
+        assert!(matches!(
+            decode_body(Some(&content_type), body.as_bytes()),
+            Decoded::Malformed
+        ));
     }
 
     #[test]

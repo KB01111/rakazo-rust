@@ -842,6 +842,51 @@ const CASES = [
     expectedName: "Beta",
   },
   {
+    // Duplicate keys keep their last occurrence, as JSON.parse and serde_json do. The first name
+    // is repaired but the last is a normal U+FFFD, so this is the same-name no-op.
+    name: "update-duplicate-name-last-normal",
+    route: UPDATE_ROUTE,
+    seed: async (prisma, ids) => {
+      await prisma.botSection.update({
+        where: { id: ids.sectionGamma },
+        data: { name: "\uFFFD", updatedAt: new Date(FIXTURE_MS) },
+      });
+    },
+    body: (ids) =>
+      `{"json":{"sectionId":${JSON.stringify(ids.sectionGamma)},"name":"\\ud800","name":"\\uFFFD"}}`,
+    expectedName: "\uFFFD",
+  },
+  {
+    // A duplicate outer `json` key follows its last object, whose name is a normal U+FFFD.
+    name: "update-duplicate-outer-last-normal",
+    route: UPDATE_ROUTE,
+    seed: async (prisma, ids) => {
+      await prisma.botSection.update({
+        where: { id: ids.sectionGamma },
+        data: { name: "\uFFFD", updatedAt: new Date(FIXTURE_MS) },
+      });
+    },
+    body: (ids) =>
+      `{"json":{"sectionId":${JSON.stringify(ids.sectionGamma)},"name":"\\ud800"},` +
+      `"json":{"sectionId":${JSON.stringify(ids.sectionGamma)},"name":"\\uFFFD"}}`,
+    expectedName: "\uFFFD",
+  },
+  {
+    // The last duplicate name is repaired, so it takes the lock and replaces the stored U+FFFD.
+    name: "update-duplicate-name-last-repaired",
+    route: UPDATE_ROUTE,
+    seed: async (prisma, ids) => {
+      await prisma.botSection.update({
+        where: { id: ids.sectionGamma },
+        data: { name: "\uFFFD", updatedAt: new Date(FIXTURE_MS) },
+      });
+    },
+    body: (ids) =>
+      `{"json":{"sectionId":${JSON.stringify(ids.sectionGamma)},"name":"\\uFFFD","name":"\\ud800"}}`,
+    updated: true,
+    expectedName: "\uFFFD",
+  },
+  {
     name: "update-conflict",
     route: UPDATE_ROUTE,
     input: (ids) => ({ sectionId: ids.sectionGamma, name: "Beta" }),
@@ -911,7 +956,7 @@ const CASES = [
       });
       await prisma.botSection.update({
         where: { id: ids.sectionGamma },
-        data: { name: "\uFFFD" },
+        data: { name: "\uFFFD", updatedAt: new Date(FIXTURE_MS) },
       });
     },
     input: (ids) => ({ sectionId: ids.sectionGamma, name: "\uD800" }),
@@ -924,7 +969,7 @@ const CASES = [
     seed: async (prisma, ids) => {
       await prisma.botSection.update({
         where: { id: ids.sectionGamma },
-        data: { name: "\uFFFD" },
+        data: { name: "\uFFFD", updatedAt: new Date(FIXTURE_MS) },
       });
     },
     input: (ids) => ({ sectionId: ids.sectionGamma, name: "\uD800" }),
@@ -1087,7 +1132,9 @@ test("botSections matches Node byte for byte and row for row", {
   for (const testCase of CASES) {
     const ids = caseIds(stamp, testCase.name);
     const actor = actorFor(ids.owner, testCase.actorSpace?.(ids) ?? ids.spaceA);
-    const spec = { input: testCase.input ? testCase.input(ids) : undefined };
+    const spec = testCase.body
+      ? { body: Buffer.from(testCase.body(ids)), contentType: "application/json" }
+      : { input: testCase.input ? testCase.input(ids) : undefined };
 
     async function freshState() {
       const { runAsSystem } = await import("@rakazo/db");

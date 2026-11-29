@@ -585,6 +585,51 @@ async fn a_lone_surrogate_update_is_flagged_for_the_store() {
 }
 
 #[tokio::test]
+async fn duplicate_names_follow_the_last_occurrence() {
+    let (store, calls) = ok_store();
+    let (route, _stub, _) = start_sections(actor_reply(), store).await;
+    let first = post_json(
+        &route.base,
+        BOT_SECTIONS_UPDATE_PATH,
+        r#"{"json":{"sectionId":"section-1","name":"\ud800","name":"\uFFFD"}}"#,
+    )
+    .await;
+    assert_eq!(first.status, 200);
+    {
+        let calls = calls.lock().await;
+        assert_eq!(calls.update[0].name, "\u{fffd}");
+        assert!(!calls.update[0].name_repaired);
+    }
+
+    let (store, calls) = ok_store();
+    let (route, _stub, _) = start_sections(actor_reply(), store).await;
+    let second = post_json(
+        &route.base,
+        BOT_SECTIONS_UPDATE_PATH,
+        r#"{"json":{"sectionId":"section-1","name":"\uFFFD","name":"\ud800"}}"#,
+    )
+    .await;
+    assert_eq!(second.status, 200);
+    assert!(calls.lock().await.update[0].name_repaired);
+}
+
+#[tokio::test]
+async fn a_deeply_nested_body_answers_malformed_without_crashing() {
+    let (store, _) = ok_store();
+    let (route, _stub, _) = start_sections(actor_reply(), store).await;
+    let mut body = String::from(r#"{"json":"#);
+    body.push_str(&"[".repeat(10_000));
+    body.push_str(&"]".repeat(10_000));
+    body.push('}');
+    let response = post_json(&route.base, BOT_SECTIONS_CREATE_PATH, &body).await;
+    assert_eq!(response.status, 400);
+    assert_eq!(
+        std::str::from_utf8(&response.body).unwrap(),
+        r#"{"json":{"defined":false,"code":"BAD_REQUEST","status":400,"message":"Malformed request. Ensure the request body is properly formatted and the 'Content-Type' header is set correctly."}}"#
+    );
+}
+
+#[tokio::test]
 async fn route_matches_node_validation_envelopes() {
     let (store, _) = ok_store();
     let (route, _stub, _) = start_sections(actor_reply(), store).await;
