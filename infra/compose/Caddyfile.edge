@@ -6,7 +6,8 @@
 # Caddyfile.cloudflare.example. It has no CDN trusted_proxies, no CF-Connecting-IP handling, no
 # cloudflare_only origin allowlist, and no :80 blocks. Copy the custom file, add this @rust matcher
 # and handle block, and point EDGE_CADDYFILE_PATH at the copy. Caddyfile.cloudflare.edge.example is
-# the template for a Cloudflare deployment.
+# the template for a Cloudflare deployment. The production overlay refuses to start when
+# CADDYFILE_PATH is set and EDGE_CADDYFILE_PATH is not.
 #
 # The @rust matcher compares the raw request URI, not the decoded path, so a query string, a trailing
 # slash, an encoded character, a dot segment, or a mixed-case path never matches and stays on Node

@@ -16,6 +16,8 @@ interface WorkflowStep {
   if?: string;
   uses?: string;
   "continue-on-error"?: boolean;
+  env?: Record<string, string>;
+  name?: string;
   run?: string;
   with?: Record<string, unknown>;
 }
@@ -26,19 +28,34 @@ interface WorkflowJob {
   uses?: string;
   "runs-on"?: string;
   permissions?: Record<string, string>;
-  strategy?: { matrix?: { arch?: string[]; include?: Array<Record<string, string>> } };
+  strategy?: {
+    matrix?: {
+      arch?: string[];
+      image?: string[];
+      include?: Array<Record<string, string>>;
+      tag?: string[];
+    };
+  };
   steps: WorkflowStep[];
   concurrency?: { group: string; queue?: string; "cancel-in-progress": boolean };
 }
 
 const workflow = parse(workflowText) as {
   concurrency: { group: string; "cancel-in-progress": string };
-  on: Record<string, { branches?: string[]; tags?: string[] } | null>;
+  on: Record<string, { branches?: string[]; paths?: string[]; tags?: string[] } | null>;
   jobs: {
     validate: WorkflowJob;
     build: WorkflowJob;
     "build-depot": WorkflowJob;
     publish: WorkflowJob;
+  };
+};
+const dependencySecurity = parse(
+  readFileSync(path.join(workflowsDir, "dependency-security.yml"), "utf8"),
+) as {
+  jobs: {
+    "image-tags": WorkflowJob;
+    "published-images": WorkflowJob;
   };
 };
 const ci = parse(readFileSync(path.join(workflowsDir, "ci.yml"), "utf8")) as {
@@ -142,6 +159,53 @@ describe("server image publish workflow", () => {
           step.uses?.startsWith("depot/build-push-action@"),
       );
       expect(build?.with?.target).toBe("$" + "{{ matrix.target }}");
+    }
+  });
+
+  it("selects the release tag for original images and the moving edge tag for the new images", () => {
+    const tags = dependencySecurity.jobs["image-tags"];
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+    expect(tags.outputs?.release).toBe("${{ steps.tags.outputs.release }}");
+    const select = tags.steps.find((step) => step.id === "tags");
+    expect(select?.run).toContain('echo "release=$release"');
+    expect(select?.run).not.toContain('["edge", .tag_name]');
+
+    const matrix = dependencySecurity.jobs["published-images"].strategy?.matrix;
+    expect(matrix?.image).toEqual(["app", "computer", "updater", "edge", "api-health"]);
+    expect(matrix?.arch).toEqual(["amd64", "arm64"]);
+    expect(matrix?.tag).toBeUndefined();
+    const tagFor = Object.fromEntries(
+      (matrix?.include ?? []).map((entry) => [entry.image, entry.tag]),
+    );
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+    const release = "${{ needs.image-tags.outputs.release || 'edge' }}";
+    expect(tagFor).toEqual({
+      app: release,
+      computer: release,
+      updater: release,
+      edge: "edge",
+      "api-health": "edge",
+    });
+    const scan = dependencySecurity.jobs["published-images"].steps.find(
+      (step) => step.name === "Scan published image",
+    );
+    expect(scan?.env?.IMAGE_REF).toBe(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+      "ghcr.io/kb01111/rakazo/${{ matrix.image }}:${{ matrix.tag }}",
+    );
+  });
+
+  it("validates Rust edge and API changes for pull requests", () => {
+    const paths = workflow.on.pull_request?.paths ?? [];
+    for (const expected of [
+      "rust/api/**",
+      "rust/api/Cargo.lock",
+      "rust/api/Cargo.toml",
+      "rust/edge/**",
+      "rust/edge/Cargo.lock",
+      "rust/edge/Cargo.toml",
+    ]) {
+      expect(paths).toContain(expected);
     }
   });
 

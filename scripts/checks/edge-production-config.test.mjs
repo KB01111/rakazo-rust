@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -124,6 +125,17 @@ test("the production overlay is opt-in, unprivileged, and swaps only the Caddyfi
   assert.ok(overlay.includes("Caddyfile.edge"));
   assert.ok(overlay.includes("RAKAZO_AUTH_SIDECAR_TOKEN"));
   assert.ok(overlay.includes("CADDYFILE_PATH"));
+  const caddy = serviceBlock(overlay, "caddy");
+  for (const guard of [
+    "/etc/caddy-guard/entrypoint.sh",
+    "./edge-caddy-entrypoint.sh:/etc/caddy-guard/entrypoint.sh:ro",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Compose interpolation
+    "CADDYFILE_PATH: ${CADDYFILE_PATH:-}",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Compose interpolation
+    "EDGE_CADDYFILE_PATH: ${EDGE_CADDYFILE_PATH:-}",
+  ]) {
+    assert.ok(caddy.includes(guard), `the overlay is missing ${guard}`);
+  }
   assert.ok(read("infra/compose/Caddyfile.edge").includes("Caddyfile.cloudflare.edge.example"));
   assert.ok(overlay.includes("TRUSTED_PROXIES: caddy,edge"));
   assert.ok(overlay.includes("edge-prod.toml"));
@@ -149,6 +161,29 @@ test("the production overlay is opt-in, unprivileged, and swaps only the Caddyfi
   const base = read("infra/compose/docker-compose.prod.yml");
   assert.ok(base.includes(`\${CADDYFILE_PATH:-./Caddyfile.prod}:/etc/caddy/Caddyfile:ro`));
   assert.ok(!base.includes("Caddyfile.edge"));
+});
+
+test("the edge Caddy entrypoint refuses a custom base Caddyfile without an edge copy", {
+  skip: process.platform === "win32" ? "requires a POSIX shell" : false,
+}, () => {
+  const script = path.join(root, "infra/compose/edge-caddy-entrypoint.sh");
+  const run = (env) =>
+    spawnSync("sh", [script, "run", "--config", "/etc/caddy/Caddyfile"], {
+      encoding: "utf8",
+      env: { ...process.env, CADDY_BIN: "/bin/echo", ...env },
+    });
+  const refused = run({ CADDYFILE_PATH: "./Caddyfile.prod", EDGE_CADDYFILE_PATH: "" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /EDGE_CADDYFILE_PATH/);
+  assert.equal(refused.stdout, "");
+  for (const env of [
+    { CADDYFILE_PATH: "", EDGE_CADDYFILE_PATH: "" },
+    { CADDYFILE_PATH: "./Caddyfile.prod", EDGE_CADDYFILE_PATH: "./Caddyfile.prod.edge" },
+  ]) {
+    const allowed = run(env);
+    assert.equal(allowed.status, 0, allowed.stderr);
+    assert.match(allowed.stdout, /run --config \/etc\/caddy\/Caddyfile/);
+  }
 });
 
 test("the preview overlay runs the production Caddyfile on its own port", () => {

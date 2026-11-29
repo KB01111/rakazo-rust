@@ -165,8 +165,9 @@ build; `RAKAZO_IMAGE_TAG` does not cover them.
 Caddyfile carries `trusted_proxies`, `client_ip_headers CF-Connecting-IP`, the `cloudflare_only`
 origin allowlist, and `:80` blocks. Copy that file, add `Caddyfile.edge`'s `@rust` matcher and
 `handle @rust` block, and set `EDGE_CADDYFILE_PATH` to the copy.
-`Caddyfile.cloudflare.edge.example` is the Cloudflare template. Otherwise enabling this overlay
-silently drops those protections.
+`Caddyfile.cloudflare.edge.example` is the Cloudflare template. The overlay refuses to start when
+`CADDYFILE_PATH` is set and `EDGE_CADDYFILE_PATH` is not, so a custom deployment cannot silently
+drop those protections.
 
 1. Set the token and choose the published images or a source build:
 

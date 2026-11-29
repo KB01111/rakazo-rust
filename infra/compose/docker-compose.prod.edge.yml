@@ -20,6 +20,7 @@
 # If CADDYFILE_PATH names a Cloudflare or other custom Caddyfile, Caddyfile.edge is not a substitute.
 # Copy the custom file, add Caddyfile.edge's @rust matcher and handle block, and set
 # EDGE_CADDYFILE_PATH to that copy. Caddyfile.cloudflare.edge.example is the Cloudflare template.
+# The Caddy entrypoint refuses to start when CADDYFILE_PATH is set and EDGE_CADDYFILE_PATH is not.
 #
 # Rollback by removing this file from the Compose invocation and recreating Caddy only:
 #   docker compose --env-file .env -f infra/compose/docker-compose.prod.yml \
@@ -139,8 +140,16 @@ services:
   caddy:
     # Replace the base Caddyfile mount, keeping the sole Caddyfile the site block reads. The
     # `!override` tag needs Compose 2.24.4 or newer; the data and config volumes stay mounted.
+    # The guard receives both paths explicitly so a custom base file cannot silently fall back.
+    entrypoint:
+      - /bin/sh
+      - /etc/caddy-guard/entrypoint.sh
+    environment:
+      CADDYFILE_PATH: ${CADDYFILE_PATH:-}
+      EDGE_CADDYFILE_PATH: ${EDGE_CADDYFILE_PATH:-}
     volumes: !override
       - ${EDGE_CADDYFILE_PATH:-./Caddyfile.edge}:/etc/caddy/Caddyfile:ro
+      - ./edge-caddy-entrypoint.sh:/etc/caddy-guard/entrypoint.sh:ro
       - caddydata:/data
       - caddyconfig:/config
     depends_on:

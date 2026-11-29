@@ -73,19 +73,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      tags: ${{ steps.tags.outputs.tags }}
+      release: ${{ steps.tags.outputs.release }}
     steps:
-      - name: Select main and latest published version release
+      - name: Select the latest published version release
         id: tags
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tags=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -c '[.[][] | select(.draft == false and (.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$")))]
+          release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r '[.[][] | select(.draft == false and (.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$")))]
               | max_by(.published_at)
-              | ["edge", .tag_name] | map(select(. != null)) | unique')
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+              | .tag_name // empty')
+          echo "release=$release" >> "$GITHUB_OUTPUT"
 
   published-images:
     needs: image-tags
@@ -100,7 +100,19 @@ jobs:
       matrix:
         image: [app, computer, updater, edge, api-health]
         arch: [amd64, arm64]
-        tag: ${{ fromJSON(needs.image-tags.outputs.tags) }}
+        include:
+          # A release can predate a newly added image, so only the original images use its tag.
+          - image: app
+            tag: ${{ needs.image-tags.outputs.release || 'edge' }}
+          - image: computer
+            tag: ${{ needs.image-tags.outputs.release || 'edge' }}
+          - image: updater
+            tag: ${{ needs.image-tags.outputs.release || 'edge' }}
+          # The new images are published on main at the moving edge tag today.
+          - image: edge
+            tag: edge
+          - image: api-health
+            tag: edge
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

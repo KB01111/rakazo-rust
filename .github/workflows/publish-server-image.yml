@@ -28,6 +28,13 @@ on:
       - "infra/sandboxes/**"
       - "infra/updater/**"
       - "patches/**"
+      # The edge and api-health targets copy these crates directly into their Rust build stages.
+      - "rust/api/**"
+      - "rust/api/Cargo.lock"
+      - "rust/api/Cargo.toml"
+      - "rust/edge/**"
+      - "rust/edge/Cargo.lock"
+      - "rust/edge/Cargo.toml"
       - "**/package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
