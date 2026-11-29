@@ -614,6 +614,21 @@ async fn duplicate_names_follow_the_last_occurrence() {
 }
 
 #[tokio::test]
+async fn a_deep_sibling_does_not_hide_a_repaired_name() {
+    let (store, calls) = ok_store();
+    let (route, _stub, _) = start_sections(actor_reply(), store).await;
+    let body = format!(
+        r#"{{"json":{{"deep":{},"sectionId":"section-1","name":"\ud800"}}}}"#,
+        "[".repeat(65) + &"]".repeat(65)
+    );
+    let response = post_json(&route.base, BOT_SECTIONS_UPDATE_PATH, &body).await;
+    assert_eq!(response.status, 200);
+    let calls = calls.lock().await;
+    assert!(calls.update[0].name_repaired);
+    assert_eq!(calls.update[0].name, "\u{fffd}");
+}
+
+#[tokio::test]
 async fn a_deeply_nested_body_answers_malformed_without_crashing() {
     let (store, _) = ok_store();
     let (route, _stub, _) = start_sections(actor_reply(), store).await;

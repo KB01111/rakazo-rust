@@ -396,9 +396,11 @@ struct PathValue {
     repaired: bool,
 }
 
-/// The deepest nesting this walker follows. `serde_json` rejects a deeper body before the route
-/// sees it; stopping here keeps this pre-pass from recursing into the same deep body first.
-const MAX_REPAIR_DEPTH: usize = 64;
+/// The deepest container nesting this walker parses, matching `serde_json`'s recursion limit. The
+/// main parser rejects a deeper body, so an accepted body never loses a repaired string; a value
+/// past this depth is skipped without recursion, so a 16 MiB body of 10,000 levels still answers
+/// the main parser's 400 instead of exhausting the stack.
+const MAX_REPAIR_DEPTH: usize = 128;
 
 /// Walks the body and records the final string occurrence at each JSON path that contained an
 /// unpaired surrogate escape. The update route needs the `json.name` path specifically: Node strips
@@ -449,18 +451,20 @@ impl JsonStrings<'_> {
         self.skip_whitespace();
         match self.peek() {
             Some(b'{') => {
-                if !self.enter() {
-                    return;
+                if self.enter() {
+                    self.object();
+                    self.depth -= 1;
+                } else {
+                    self.skip_value();
                 }
-                self.object();
-                self.depth -= 1;
             }
             Some(b'[') => {
-                if !self.enter() {
-                    return;
+                if self.enter() {
+                    self.array();
+                    self.depth -= 1;
+                } else {
+                    self.skip_value();
                 }
-                self.array();
-                self.depth -= 1;
             }
             Some(b'"') => {
                 if let Some((value, repaired)) = self.string() {
@@ -475,13 +479,69 @@ impl JsonStrings<'_> {
         }
     }
 
-    /// Whether another nesting level is within the walker's depth limit.
+    /// Whether the next container is within the walker's depth limit.
     fn enter(&mut self) -> bool {
         if self.depth >= MAX_REPAIR_DEPTH {
             return false;
         }
         self.depth += 1;
         true
+    }
+
+    /// Consumes one value without recursion. The parent must continue after a value past the depth
+    /// limit, or a deep unknown sibling would hide the `json.name` that follows it.
+    fn skip_value(&mut self) {
+        self.skip_whitespace();
+        match self.peek() {
+            Some(b'{' | b'[') => {}
+            Some(b'"') => {
+                self.skip_string();
+                return;
+            }
+            _ => {
+                while !matches!(
+                    self.peek(),
+                    None | Some(b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t')
+                ) {
+                    self.index += 1;
+                }
+                return;
+            }
+        }
+        let mut depth = 0usize;
+        while let Some(byte) = self.peek() {
+            match byte {
+                b'{' | b'[' => {
+                    depth += 1;
+                    self.index += 1;
+                }
+                b'}' | b']' => {
+                    self.index += 1;
+                    depth -= 1;
+                    if depth == 0 {
+                        return;
+                    }
+                }
+                b'"' => self.skip_string(),
+                _ => self.index += 1,
+            }
+        }
+    }
+
+    /// Advances past one JSON string without decoding it.
+    fn skip_string(&mut self) {
+        if self.peek() != Some(b'"') {
+            return;
+        }
+        self.index += 1;
+        while let Some(byte) = self.peek() {
+            self.index += 1;
+            match byte {
+                b'\\' => self.index += 1,
+                b'"' => return,
+                _ => {}
+            }
+        }
     }
 
     /// Keeps one entry per path; the last occurrence wins, including whether it was repaired.
@@ -785,6 +845,27 @@ mod tests {
             decode_body(Some(&content_type), body.as_bytes()),
             Decoded::Malformed
         ));
+    }
+
+    #[test]
+    fn a_deep_sibling_does_not_hide_a_repaired_name() {
+        use super::{JsonPathSegment, RepairedString};
+
+        let expected = [RepairedString {
+            path: vec![
+                JsonPathSegment::Key("json".to_string()),
+                JsonPathSegment::Key("name".to_string()),
+            ],
+            value: "\u{fffd}".to_string(),
+        }];
+        // 65 is under the parser's limit; 200 and 10,000 exercise the non-recursive skip.
+        for depth in [65, 200, 10_000] {
+            let body = format!(
+                r#"{{"json":{{"deep":{},"name":"\ud800"}}}}"#,
+                "[".repeat(depth) + &"]".repeat(depth)
+            );
+            assert_eq!(super::repaired_json_strings(body.as_bytes()), expected);
+        }
     }
 
     #[test]

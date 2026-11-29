@@ -887,6 +887,22 @@ const CASES = [
     expectedName: "\uFFFD",
   },
   {
+    // A deep but valid unknown sibling before the name must not hide the repaired name. Node
+    // parses 65 levels, so the raw name takes the lock and bumps updatedAt instead of no-oping.
+    name: "update-deep-sibling-repaired",
+    route: UPDATE_ROUTE,
+    seed: async (prisma, ids) => {
+      await prisma.botSection.update({
+        where: { id: ids.sectionGamma },
+        data: { name: "\uFFFD", updatedAt: new Date(FIXTURE_MS) },
+      });
+    },
+    body: (ids) =>
+      `{"json":{"deep":${"[".repeat(65)}${"]".repeat(65)},"sectionId":${JSON.stringify(ids.sectionGamma)},"name":"\\ud800"}}`,
+    updated: true,
+    expectedName: "\uFFFD",
+  },
+  {
     name: "update-conflict",
     route: UPDATE_ROUTE,
     input: (ids) => ({ sectionId: ids.sectionGamma, name: "Beta" }),
