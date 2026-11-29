@@ -17,6 +17,7 @@ import {
   zipEntryCount,
 } from "./edge-proof-helpers.mjs";
 import { proveAvailabilityItems, proveAvailabilitySet } from "./topology-availability.mjs";
+import { proveAvailabilityChoose } from "./topology-choose.mjs";
 import { cookieNames, proveSourcePresets } from "./topology-presets.mjs";
 
 const EDGE = (process.env.EDGE_BASE_URL ?? "http://edge:3100").replace(/\/+$/, "");
@@ -419,6 +420,25 @@ async function main() {
     userId: me.userId,
     spaceId: me.spaceId,
     secondSpaceId: secondSpace.id,
+    databaseUrl: process.env.DATABASE_URL,
+  });
+
+  // 2d. The exact batch write route is Rust. Rust and Node each choose a skill and an install into
+  // a new space, the other reads the result, and conflict and non-member refusals match Node's
+  // bytes without changing a row. Every other form stays on Node.
+  mark("availabilityChoose");
+  const thirdSpace = await rpc("spaces/create", { name: "Topology Choose Space" }, space);
+  report.steps.availabilityChoose = await proveAvailabilityChoose({
+    api: API,
+    edge: EDGE,
+    origin: ORIGIN,
+    cookieHeader,
+    assert,
+    rememberCookies,
+    userId: me.userId,
+    spaceId: me.spaceId,
+    secondSpaceId: secondSpace.id,
+    thirdSpaceId: thirdSpace.id,
     databaseUrl: process.env.DATABASE_URL,
   });
 

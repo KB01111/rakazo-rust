@@ -12,6 +12,8 @@ use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::auth::{RETRY_AFTER_SECONDS, SERVER_BUILD_HEADER, SessionOutcome, SidecarReply};
 use crate::config::WebOrigin;
@@ -25,6 +27,11 @@ pub const CLIENT_UPDATE_BODY: &str = r#"{"json":{"defined":false,"code":"CLIENT_
 pub const SERVICE_UNAVAILABLE_BODY: &str = r#"{"json":{"defined":false,"code":"SERVICE_UNAVAILABLE","status":503,"message":"Service Unavailable"}}"#;
 pub const SERVICE_UNAVAILABLE_TEXT_BODY: &[u8] = b"Service Unavailable";
 pub const INTERNAL_SERVER_ERROR_BODY: &str = r#"{"json":{"defined":false,"code":"INTERNAL_SERVER_ERROR","status":500,"message":"Internal server error"}}"#;
+pub const NOT_FOUND_BODY: &str =
+    r#"{"json":{"defined":false,"code":"NOT_FOUND","status":404,"message":"Not Found"}}"#;
+pub const SKILL_CONFLICT_BODY: &str = r#"{"json":{"defined":false,"code":"CONFLICT","status":409,"message":"A skill with that name already exists in one of these spaces."}}"#;
+pub const SERVER_CONFLICT_BODY: &str = r#"{"json":{"defined":false,"code":"CONFLICT","status":409,"message":"An MCP server with that name already exists in one of these spaces."}}"#;
+pub const MALFORMED_BODY: &str = r#"{"json":{"defined":false,"code":"BAD_REQUEST","status":400,"message":"Malformed request. Ensure the request body is properly formatted and the 'Content-Type' header is set correctly."}}"#;
 
 pub fn json_response(status: StatusCode, body: &[u8]) -> Response {
     let mut response = Response::new(Body::from(body.to_vec()));
@@ -216,5 +223,196 @@ pub async fn request_too_large(request: Request, limit: u64) -> bool {
             Some(Err(_)) => return true,
             None => return false,
         }
+    }
+}
+
+/// Node's oRPC body decoding: a missing `Content-Type` is JSON, a value starting with
+/// `application/json` is JSON (including `application/json-patch+json`), an empty body is no
+/// input, a non-object document is no input, and a JSON `null` or unparseable body is malformed.
+pub enum Decoded {
+    Missing,
+    Malformed,
+    Input(Value),
+}
+
+impl Decoded {
+    pub fn value(&self) -> Option<&Value> {
+        match self {
+            Self::Input(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+pub fn decode_body(content_type: Option<&HeaderValue>, body: &[u8]) -> Decoded {
+    // oRPC treats a missing or empty Content-Type as JSON (`!contentType`) and checks the prefix
+    // case-sensitively. Other media types become a string, FormData, or a File; the availability
+    // routes accept only the JSON envelope, and multipart is a documented difference.
+    let json = content_type.is_none_or(|value| {
+        value
+            .to_str()
+            .is_ok_and(|value| value.is_empty() || value.starts_with("application/json"))
+    });
+    if !json || body.is_empty() {
+        return Decoded::Missing;
+    }
+    match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Object(object)) => match object.get("json") {
+            Some(value) => Decoded::Input(value.clone()),
+            None => Decoded::Missing,
+        },
+        Ok(Value::Null) | Err(_) => Decoded::Malformed,
+        // A bare array, string, number, or boolean is not an oRPC envelope, so oRPC reads no input.
+        Ok(_) => Decoded::Missing,
+    }
+}
+
+pub fn json_type(value: Option<&Value>) -> &'static str {
+    match value {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    }
+}
+
+/// One validation issue in Node's key order: `origin`/`expected`, `code`, `minimum`/`maximum`/
+/// `inclusive`/`values`, `path`, then `message`.
+#[derive(Clone, Serialize)]
+pub struct Issue {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected: Option<&'static str>,
+    code: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minimum: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    maximum: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inclusive: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    values: Option<&'static [&'static str]>,
+    path: Vec<PathSegment>,
+    message: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(untagged)]
+pub enum PathSegment {
+    Key(&'static str),
+    Index(usize),
+}
+
+#[derive(Serialize)]
+struct ValidationBody {
+    json: ValidationEnvelope,
+}
+
+#[derive(Serialize)]
+struct ValidationEnvelope {
+    defined: bool,
+    code: &'static str,
+    status: u16,
+    message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<ValidationData>,
+}
+
+#[derive(Serialize)]
+struct ValidationData {
+    issues: Vec<Issue>,
+}
+
+pub fn validation_body(issues: &[Issue]) -> Vec<u8> {
+    let body = ValidationBody {
+        json: ValidationEnvelope {
+            defined: false,
+            code: "BAD_REQUEST",
+            status: 400,
+            message: "Input validation failed",
+            data: Some(ValidationData {
+                issues: issues.to_vec(),
+            }),
+        },
+    };
+    // Every field is a string, number, or boolean, so serialization has no reachable failure.
+    serde_json::to_vec(&body).unwrap_or_default()
+}
+
+pub fn expected_object(received: &str) -> Issue {
+    Issue {
+        origin: None,
+        expected: Some("object"),
+        code: "invalid_type",
+        minimum: None,
+        maximum: None,
+        inclusive: None,
+        values: None,
+        path: Vec::new(),
+        message: format!("Invalid input: expected object, received {received}"),
+    }
+}
+
+pub fn invalid_type(expected: &'static str, received: &str, path: Vec<PathSegment>) -> Issue {
+    Issue {
+        origin: None,
+        expected: Some(expected),
+        code: "invalid_type",
+        minimum: None,
+        maximum: None,
+        inclusive: None,
+        values: None,
+        path,
+        message: format!("Invalid input: expected {expected}, received {received}"),
+    }
+}
+
+pub fn invalid_value(
+    values: &'static [&'static str],
+    path: Vec<PathSegment>,
+    message: String,
+) -> Issue {
+    Issue {
+        origin: None,
+        expected: None,
+        code: "invalid_value",
+        minimum: None,
+        maximum: None,
+        inclusive: None,
+        values: Some(values),
+        path,
+        message,
+    }
+}
+
+pub fn too_small(origin: &'static str, minimum: u64, path: Vec<PathSegment>, unit: &str) -> Issue {
+    Issue {
+        origin: Some(origin),
+        expected: None,
+        code: "too_small",
+        minimum: Some(minimum),
+        maximum: None,
+        inclusive: Some(true),
+        values: None,
+        path,
+        message: format!("Too small: expected {origin} to have >={minimum} {unit}"),
+    }
+}
+
+pub fn too_big(origin: &'static str, maximum: u64, path: Vec<PathSegment>, unit: &str) -> Issue {
+    Issue {
+        origin: Some(origin),
+        expected: None,
+        code: "too_big",
+        minimum: None,
+        maximum: Some(maximum),
+        inclusive: Some(true),
+        values: None,
+        path,
+        message: format!("Too big: expected {origin} to have <={maximum} {unit}"),
     }
 }

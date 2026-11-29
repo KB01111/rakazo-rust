@@ -406,8 +406,12 @@ jobs:
         run: node --import=tsx --test apps/api/scripts/availability-parity.test.mjs
       - name: Node availability-set parity
         run: node --import=tsx --test apps/api/scripts/availability-set-parity.test.mjs
+      - name: Node availability-choose parity
+        run: node --import=tsx --test apps/api/scripts/availability-choose-parity.test.mjs
       - name: Real-PostgreSQL write tests
         run: cargo test --manifest-path rust/api/Cargo.toml --test availability_set_postgres --locked
+      - name: Real-PostgreSQL batch write tests
+        run: cargo test --manifest-path rust/api/Cargo.toml --test availability_choose_postgres --locked
 
   # The required check and the deploy gate, under one stable name.
   checks:

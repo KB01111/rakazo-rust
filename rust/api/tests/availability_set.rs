@@ -724,7 +724,7 @@ async fn router_without_a_sidecar_token_does_not_mount_the_route() {
         Arc::new(Degraded::new(&Url::parse("http://127.0.0.1:1").unwrap()).unwrap()),
     );
     let claims = ClaimsState::new(Claims::new(|| async { Ok(Vec::new()) }));
-    let app = rakazo_api_health::router_with_routes(health, claims, None, None, None);
+    let app = rakazo_api_health::router_with_routes(health, claims, None, None, None, None);
     let server = TestServer::start(app).await;
     let response = post_json(&server.base, VALID_INPUT).await;
     assert_eq!(response.status, 404);

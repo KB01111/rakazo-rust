@@ -2,9 +2,11 @@
 
 Standalone Rust service owning `GET`/`HEAD` `/health` and `/ready`, the public
 `GET`/`HEAD` `/api/v1/integration-claims` route, and the guarded
-`POST /rpc/capabilities/sourcePresets` route for the Rakazo Rust migration. It is a proof crate:
-production Compose, Caddy, deploy gates, health checks, and production edge routing do not point at
-it; only the disposable topology routes the exact presets POST to it.
+`POST /rpc/capabilities/sourcePresets`, `POST /rpc/availability/items`,
+`POST /rpc/availability/set`, and `POST /rpc/availability/chooseForSpace` routes for the Rakazo
+Rust migration. It is a proof crate: production Compose, Caddy, deploy gates, health checks, and
+production edge routing do not point at it; only the disposable topology routes those exact POSTs
+to it.
 
 ## Endpoints
 
@@ -17,6 +19,9 @@ it; only the disposable topology routes the exact presets POST to it.
 | `GET /api/v1/integration-claims` | approved claims, see below |
 | `POST /rpc/capabilities/sourcePresets` | authenticated MCP source presets |
 | `POST /rpc/capabilities/sourcePresets/` | same, matching oRPC's trailing-slash form |
+| `POST /rpc/availability/items` | the actor's own items and availability |
+| `POST /rpc/availability/set` | place one item in the chosen spaces |
+| `POST /rpc/availability/chooseForSpace` | place a batch in a new space |
 | anything else | `404` |
 
 Readiness, with JSON field order `ok`, `degraded`, `database`:
@@ -47,13 +52,22 @@ service asks `GET {base}/internal/health` for the `degraded` flag and sends no f
 `--check` validates configuration and exits without binding or connecting. Missing or invalid
 values stop startup. Errors never include the database URL, sidecar token, or a password.
 
-`RAKAZO_AUTH_SIDECAR_TOKEN` enables `POST /rpc/capabilities/sourcePresets`; without it the route is
-not mounted and answers `404`. The token must be at least 32 characters. The disposable topology
-sets it for both the Node API (which mounts the sidecar) and this service; production Compose does
-not. The route forwards only `cookie`, `authorization`, `origin`, `x-rakazo-space-id`, and
+`RAKAZO_AUTH_SIDECAR_TOKEN` enables the authenticated routes; without it they are not mounted and
+answer `404`. The token must be at least 32 characters. The disposable topology sets it for
+both the Node API (which mounts the sidecar) and this service; production Compose does not. The
+routes forward only `cookie`, `authorization`, `origin`, `x-rakazo-space-id`, and
 `x-rakazo-client-build` to `POST {base}/internal/auth/session` with the dedicated sidecar token, and
-never parses a cookie or bearer. `WEB_ORIGIN` is the CORS origin and `MAX_UPLOAD_SIZE_MB` is the same
+never parse a cookie or bearer. `WEB_ORIGIN` is the CORS origin and `MAX_UPLOAD_SIZE_MB` is the same
 Node upload setting used to derive the signed-in RPC body limit.
+
+The availability routes share one implementation of Node's `place` in
+`rust/api/src/availability_place.rs`: requested spaces are deduplicated, the home space follows
+Node's rule, availability rows are replaced, a secret moves to the account scope once the item
+reaches more than one space, a plugin's child skills and servers follow its install, and skill names
+conflict case-insensitively while MCP slugs conflict exactly, only where availability overlaps.
+Both write routes run tenant-local membership and visibility reads, then switch transaction-locally
+to the row-level-security system context for the owner's name checks and writes. The batch route
+keeps every item in that one transaction, so a later conflict rolls all of them back.
 
 Constants: database probe budget `1500ms` (`SET LOCAL statement_timeout = 1500` plus a transaction
 deadline), degraded budget `500ms`.
@@ -106,8 +120,9 @@ real `capabilities.sourcePresets` envelope through the real Hono RPC route and p
   per-replica state.
 - No production Caddy handler, Compose service, updater entry, or deploy gate exists for this
   binary. The disposable topology routes only exact raw `GET`/`HEAD` `/health`, `/ready`,
-  `/api/v1/integration-claims`, and exact `POST /rpc/capabilities/sourcePresets`; every other method,
-  path, query, trailing slash, or encoded target stays on Node.
+  `/api/v1/integration-claims`, and exact `POST /rpc/capabilities/sourcePresets`,
+  `/rpc/availability/items`, `/rpc/availability/set`, and `/rpc/availability/chooseForSpace`; every
+  other method, path, query, trailing slash, or encoded target stays on Node.
 - The Rust presets reply exposes only `x-rakazo-build`, while Node's global CORS middleware also
   exposes `x-voice-id`. The body, origin, credentials, and build header match.
 - Unknown Rust paths return an empty `404`; Node's Hono app may describe its own `404`. The edge

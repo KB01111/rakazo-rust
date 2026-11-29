@@ -14,3 +14,4 @@ health = "http://api-health:3110"
 "POST /rpc/capabilities/sourcePresets" = { mode = "on", upstream = "health" }
 "POST /rpc/availability/items" = { mode = "on", upstream = "health" }
 "POST /rpc/availability/set" = { mode = "on", upstream = "health" }
+"POST /rpc/availability/chooseForSpace" = { mode = "on", upstream = "health" }

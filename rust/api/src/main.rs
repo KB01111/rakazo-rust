@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use rakazo_api_health::auth::AuthClient;
 use rakazo_api_health::availability::{AvailabilityState, OwnedItems};
+use rakazo_api_health::availability_choose::{AvailabilityChooseState, ChoicePlacement};
 use rakazo_api_health::availability_set::{AvailabilitySetState, ItemPlacement};
 use rakazo_api_health::claims::ClaimsState;
 use rakazo_api_health::config::Config;
@@ -76,6 +77,7 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
     let presets = presets_state(&config)?;
     let availability = availability_state(&config, &database)?;
     let availability_set = availability_set_state(&config, &database)?;
+    let availability_choose = availability_choose_state(&config, &database)?;
     if check {
         emit_line(&json!({ "event": "check", "ok": true }).to_string());
         return Ok(());
@@ -99,6 +101,7 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
             presets,
             availability,
             availability_set,
+            availability_choose,
         ),
     )
     .with_graceful_shutdown(termination)
@@ -140,6 +143,19 @@ fn availability_set_state(
     let auth = AuthClient::new(config.internal_session_url(), token)?;
     let placement = ItemPlacement::from_pool(database.pool(), rls_bypass_key(&config.database_url));
     Ok(Some(AvailabilitySetState::new(auth, config, placement)?))
+}
+
+/// The batch write route mounts with the same token and shares the pool and bypass key.
+fn availability_choose_state(
+    config: &Config,
+    database: &Database,
+) -> Result<Option<AvailabilityChooseState>, Box<dyn std::error::Error>> {
+    let Some(token) = config.auth_sidecar_token.clone() else {
+        return Ok(None);
+    };
+    let auth = AuthClient::new(config.internal_session_url(), token)?;
+    let choice = ChoicePlacement::from_pool(database.pool(), rls_bypass_key(&config.database_url));
+    Ok(Some(AvailabilityChooseState::new(auth, config, choice)?))
 }
 
 fn emit_line(line: &str) {

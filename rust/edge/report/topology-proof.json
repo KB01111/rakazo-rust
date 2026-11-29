@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:11526",
+  "origin": "http://127.0.0.1:3203",
   "steps": {
     "health": {
       "edgeHealth": 200,
@@ -84,6 +84,7 @@
         "install",
         "skill",
         "skill",
+        "skill",
         "skill"
       ],
       "installAvailableInTwoSpaces": true,
@@ -137,8 +138,36 @@
       ],
       "routedToRust": true
     },
+    "availabilityChoose": {
+      "rustChoose": 200,
+      "nodeReadsRustChoose": true,
+      "nodeChoose": 200,
+      "rustReadsNodeChoose": true,
+      "exactAvailability": true,
+      "childPlacementFollowedInstall": true,
+      "leftOutAllSpacesMovedToOtherSpaces": true,
+      "nodeAndRustRowsEqual": true,
+      "conflict": 409,
+      "conflictBodyByteEqual": true,
+      "conflictRowsUnchanged": true,
+      "nonMember": 404,
+      "nonMemberBodyByteEqual": true,
+      "nonMemberRowsUnchanged": true,
+      "anonymous": 401,
+      "untrustedOrigin": 403,
+      "fallbacksStayedOnNode": [
+        "GET /rpc/availability/chooseForSpace",
+        "OPTIONS /rpc/availability/chooseForSpace",
+        "PUT /rpc/availability/chooseForSpace",
+        "POST /rpc/availability/chooseForSpace/",
+        "POST /rpc/availability/chooseForSpace?x=1",
+        "POST /RPC/availability/chooseForSpace",
+        "POST /rpc/availabilit%79/chooseForSpace"
+      ],
+      "routedToRust": true
+    },
     "stream": {
-      "firstFrameMs": 0,
+      "firstFrameMs": 1,
       "initialTypes": [
         "artifacts",
         "computerUpdates",
@@ -155,10 +184,10 @@
       "afterAbort": 200
     },
     "export": {
-      "bytes": 1423,
-      "entries": 3,
+      "bytes": 1859,
+      "entries": 4,
       "type": "application/zip",
-      "disposition": "attachment; filename=\"rakazo-export-2026-11-28.zip\""
+      "disposition": "attachment; filename=\"rakazo-export-2026-11-29.zip\""
     },
     "device": {
       "paired": true,

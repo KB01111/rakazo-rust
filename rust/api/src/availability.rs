@@ -26,27 +26,44 @@ use crate::rpc;
 
 pub const AVAILABILITY_ITEMS_PATH: &str = "/rpc/availability/items";
 
-/// Every setting is transaction-local; a pooled connection keeps none of them after commit.
-const SET_SYSTEM_CONTEXT: &str = r#"SELECT set_config('app.space_id', '', true),
-       set_config('app.user_id', '', true),
-       set_config('app.rls_bypass', 'on', true),
-       set_config('app.rls_bypass_key', $1, true),
-       set_config('app.vault_access_version', '1', true)"#;
-
-const SKILLS: &str = r#"SELECT "id", "name", "spaceId" AS space_id, "allSpaces" AS all_spaces
+const SKILLS: &str = r#"SELECT "id", "name", ''::text AS slug, NULL::text AS secret_id,
+       "spaceId" AS space_id, "allSpaces" AS all_spaces
 FROM "agent_skills"
 WHERE "userId" = $1 AND "source" = 'user'
 ORDER BY "name" ASC"#;
 
-const MCP_SERVERS: &str = r#"SELECT "id", "name", "spaceId" AS space_id, "allSpaces" AS all_spaces
+const MCP_SERVERS: &str = r#"SELECT "id", "name", "slug", "secretId" AS secret_id,
+       "spaceId" AS space_id, "allSpaces" AS all_spaces
 FROM "mcp_servers"
 WHERE "userId" = $1 AND "installId" IS NULL
 ORDER BY "name" ASC"#;
 
-const INSTALLS: &str = r#"SELECT "id", "name", "spaceId" AS space_id, "allSpaces" AS all_spaces
+const INSTALLS: &str = r#"SELECT "id", "name", ''::text AS slug, "secretId" AS secret_id,
+       "spaceId" AS space_id, "allSpaces" AS all_spaces
 FROM "capability_installs"
 WHERE "userId" = $1 AND "kind" IN ('plugin', 'mcp', 'api', 'graphql')
 ORDER BY "name" ASC"#;
+
+/// The three item kinds, in the contract's order.
+pub const AVAILABILITY_KINDS: [&str; 3] = ["skill", "mcpServer", "install"];
+
+/// One of the three item kinds the availability routes handle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AvailabilityKind {
+    Skill,
+    McpServer,
+    Install,
+}
+
+impl AvailabilityKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Skill => "skill",
+            Self::McpServer => "mcpServer",
+            Self::Install => "install",
+        }
+    }
+}
 
 /// One item's availability, in Node's field order.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -64,6 +81,33 @@ pub struct AccountItem {
     pub id: String,
     pub name: String,
     pub availability: SpaceAvailability,
+}
+
+/// The actor's own item with the row data placement needs, read by owner across every space.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnedItem {
+    pub kind: AvailabilityKind,
+    pub id: String,
+    /// The name Node lists: a skill's name, a server's display name, or an install's name.
+    pub name: String,
+    /// An MCP server's slug, which is its unique name; empty for the other kinds.
+    pub slug: String,
+    /// The space the item was added in, which stays its home unless placement moves it.
+    pub space_id: String,
+    pub all_spaces: bool,
+    pub secret_id: Option<String>,
+    pub availability: SpaceAvailability,
+}
+
+impl OwnedItem {
+    pub fn account_item(&self) -> AccountItem {
+        AccountItem {
+            kind: self.kind.as_str(),
+            id: self.id.clone(),
+            name: self.name.clone(),
+            availability: self.availability.clone(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -235,11 +279,17 @@ async fn load(
     bypass_key: &str,
     user_id: &str,
 ) -> Result<Vec<AccountItem>, sqlx::Error> {
-    sqlx::query(SET_SYSTEM_CONTEXT)
-        .bind(bypass_key)
-        .execute(&mut **transaction)
-        .await?;
+    crate::availability_place::set_system_context(transaction, bypass_key).await?;
+    let owned = load_owned(transaction, user_id).await?;
+    Ok(owned.iter().map(OwnedItem::account_item).collect())
+}
 
+/// Node's `ownItems`: the actor's items read as system, because most live outside this space.
+/// The caller has already set the system context.
+pub(crate) async fn load_owned(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    user_id: &str,
+) -> Result<Vec<OwnedItem>, sqlx::Error> {
     let installs = sqlx::query_as::<_, ParentRow>(INSTALLS)
         .bind(user_id)
         .fetch_all(&mut **transaction)
@@ -272,14 +322,18 @@ async fn load(
     items.extend(
         installs
             .iter()
-            .map(|row| item("install", row, &install_spaces)),
+            .map(|row| owned_item(AvailabilityKind::Install, row, &install_spaces)),
     );
     items.extend(
         servers
             .iter()
-            .map(|row| item("mcpServer", row, &server_spaces)),
+            .map(|row| owned_item(AvailabilityKind::McpServer, row, &server_spaces)),
     );
-    items.extend(skills.iter().map(|row| item("skill", row, &skill_spaces)));
+    items.extend(
+        skills
+            .iter()
+            .map(|row| owned_item(AvailabilityKind::Skill, row, &skill_spaces)),
+    );
     Ok(items)
 }
 
@@ -287,6 +341,8 @@ async fn load(
 struct ParentRow {
     id: String,
     name: String,
+    slug: String,
+    secret_id: Option<String>,
     space_id: String,
     all_spaces: bool,
 }
@@ -297,6 +353,8 @@ impl sqlx::FromRow<'_, sqlx::postgres::PgRow> for ParentRow {
         Ok(Self {
             id: row.try_get("id")?,
             name: row.try_get("name")?,
+            slug: row.try_get("slug")?,
+            secret_id: row.try_get("secret_id")?,
             space_id: row.try_get("space_id")?,
             all_spaces: row.try_get("all_spaces")?,
         })
@@ -355,11 +413,11 @@ async fn availability(
 
 /// Node's `spaceAvailability`: the home space first, then every further available space in the
 /// order the rows came back, with any entry equal to the home space left out.
-fn item(
-    kind: &'static str,
+fn owned_item(
+    kind: AvailabilityKind,
     row: &ParentRow,
     available: &HashMap<String, Vec<String>>,
-) -> AccountItem {
+) -> OwnedItem {
     let mut space_ids = Vec::with_capacity(1);
     space_ids.push(row.space_id.clone());
     if let Some(spaces) = available.get(&row.id) {
@@ -369,10 +427,14 @@ fn item(
             }
         }
     }
-    AccountItem {
+    OwnedItem {
         kind,
         id: row.id.clone(),
         name: row.name.clone(),
+        slug: row.slug.clone(),
+        space_id: row.space_id.clone(),
+        all_spaces: row.all_spaces,
+        secret_id: row.secret_id.clone(),
         availability: SpaceAvailability {
             all_spaces: row.all_spaces,
             space_ids,
@@ -384,12 +446,14 @@ fn item(
 mod tests {
     use std::collections::HashMap;
 
-    use super::{AccountItem, ParentRow, availability_body, item};
+    use super::{AccountItem, AvailabilityKind, ParentRow, availability_body, owned_item};
 
     fn row(id: &str, name: &str, space_id: &str, all_spaces: bool) -> ParentRow {
         ParentRow {
             id: id.to_string(),
             name: name.to_string(),
+            slug: String::new(),
+            secret_id: None,
             space_id: space_id.to_string(),
             all_spaces,
         }
@@ -407,16 +471,18 @@ mod tests {
             ],
         );
         let items = vec![
-            item(
-                "install",
+            owned_item(
+                AvailabilityKind::Install,
                 &row("install-1", "Plugin", "space-a", false),
                 &HashMap::new(),
-            ),
-            item(
-                "skill",
+            )
+            .account_item(),
+            owned_item(
+                AvailabilityKind::Skill,
                 &row("skill-1", "Skill", "space-a", true),
                 &available,
-            ),
+            )
+            .account_item(),
         ];
         let body = String::from_utf8(availability_body(items).unwrap()).unwrap();
         assert_eq!(

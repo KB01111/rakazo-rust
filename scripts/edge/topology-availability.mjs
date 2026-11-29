@@ -28,6 +28,7 @@ export function availabilityItemIds(userId) {
   return {
     install: `${userId}-topology-plugin`,
     skill: `${userId}-topology-skill`,
+    chooseSkill: `${userId}-topology-choose-skill`,
     childSkill: `${userId}-topology-child-skill`,
     childServer: `${userId}-topology-child-server`,
     secret: `${userId}-topology-child-secret`,
@@ -35,6 +36,7 @@ export function availabilityItemIds(userId) {
     conflictB: `${userId}-topology-conflict-b`,
     skillIds: [
       `${userId}-topology-skill`,
+      `${userId}-topology-choose-skill`,
       `${userId}-topology-child-skill`,
       `${userId}-topology-conflict-a`,
       `${userId}-topology-conflict-b`,
@@ -146,6 +148,7 @@ export async function seedAvailabilityItems({ databaseUrl, userId, spaceId, seco
     for (const [id, name, home] of [
       [ids.conflictA, "Topology Conflict", spaceId],
       [ids.conflictB, "topology conflict", secondSpaceId],
+      [ids.chooseSkill, "Topology Choose Skill", spaceId],
     ]) {
       await client.query(
         `INSERT INTO "agent_skills"
