@@ -28,6 +28,7 @@ use rakazo_api_health::degraded::Degraded;
 use rakazo_api_health::health::HealthState;
 use rakazo_api_health::presets::PresetsState;
 use rakazo_api_health::rls::rls_bypass_key;
+use rakazo_api_health::roster::RosterSignal;
 use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
@@ -172,7 +173,8 @@ fn bot_sections_state(
     };
     let auth = AuthClient::new(config.internal_session_url(), token)?;
     let sections = SectionStore::from_pool(database.pool());
-    Ok(Some(BotSectionsState::new(auth, config, sections)?))
+    let roster = RosterSignal::from_config(config)?;
+    Ok(Some(BotSectionsState::new(auth, config, sections, roster)?))
 }
 
 fn emit_line(line: &str) {

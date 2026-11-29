@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:13474",
+  "origin": "http://127.0.0.1:12737",
   "steps": {
     "health": {
       "edgeHealth": 200,
@@ -179,6 +179,11 @@
       },
       "rustRemoveReleasedRows": true,
       "nodeRemove": 200,
+      "nodeRemoveReleased": {
+        "bots": 1,
+        "groups": 1
+      },
+      "nodeRemoveReleasedRows": true,
       "rustReadsNodeRemove": true,
       "conflict": 409,
       "conflictBodyByteEqual": true,
@@ -218,10 +223,17 @@
         "POST /RPC/botSections/remove",
         "POST /rpc/botSection%73/remove"
       ],
+      "rosterSignals": {
+        "rustCreate": true,
+        "rustUpdate": true,
+        "rustSameNameUpdate": true,
+        "rustRemove": true,
+        "nodeControl": true
+      },
       "routedToRust": true
     },
     "stream": {
-      "firstFrameMs": 1,
+      "firstFrameMs": 0,
       "initialTypes": [
         "artifacts",
         "computerUpdates",
@@ -238,7 +250,7 @@
       "afterAbort": 200
     },
     "export": {
-      "bytes": 2324,
+      "bytes": 2392,
       "entries": 4,
       "type": "application/zip",
       "disposition": "attachment; filename=\"rakazo-export-2026-11-29.zip\""

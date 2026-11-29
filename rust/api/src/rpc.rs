@@ -246,8 +246,8 @@ impl Decoded {
 
 pub fn decode_body(content_type: Option<&HeaderValue>, body: &[u8]) -> Decoded {
     // oRPC treats a missing or empty Content-Type as JSON (`!contentType`) and checks the prefix
-    // case-sensitively. Other media types become a string, FormData, or a File; the availability
-    // routes accept only the JSON envelope, and multipart is a documented difference.
+    // case-sensitively. Other media types become a string, FormData, or a File; the RPC routes
+    // accept only the JSON envelope, and multipart is a documented difference.
     let json = content_type.is_none_or(|value| {
         value
             .to_str()
@@ -256,6 +256,11 @@ pub fn decode_body(content_type: Option<&HeaderValue>, body: &[u8]) -> Decoded {
     if !json || body.is_empty() {
         return Decoded::Missing;
     }
+    // Node's `JSON.parse` accepts a lone surrogate escape, and its database driver then encodes
+    // that string as U+FFFD. Repair those escapes first so both sides store and look up the same
+    // value instead of Rust rejecting a body Node serves.
+    let repaired = repair_lone_surrogates(body);
+    let body = repaired.as_deref().unwrap_or(body);
     match serde_json::from_slice::<Value>(body) {
         Ok(Value::Object(object)) => match object.get("json") {
             Some(value) => Decoded::Input(value.clone()),
@@ -264,6 +269,134 @@ pub fn decode_body(content_type: Option<&HeaderValue>, body: &[u8]) -> Decoded {
         Ok(Value::Null) | Err(_) => Decoded::Malformed,
         // A bare array, string, number, or boolean is not an oRPC envelope, so oRPC reads no input.
         Ok(_) => Decoded::Missing,
+    }
+}
+
+/// Replaces an unpaired UTF-16 surrogate escape inside a JSON string with `\uFFFD`, leaving a
+/// valid surrogate pair and every non-string byte untouched. Node's `JSON.parse` keeps the lone
+/// surrogate, but its UTF-8 database encoding turns it into U+FFFD, so the observable value is the
+/// replacement character; matching that here keeps validation, lookup, and storage identical.
+fn repair_lone_surrogates(body: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(body.len());
+    let mut index = 0;
+    let mut in_string = false;
+    let mut changed = false;
+    while index < body.len() {
+        let byte = body[index];
+        if !in_string {
+            out.push(byte);
+            if byte == b'"' {
+                in_string = true;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'"' => {
+                in_string = false;
+                out.push(byte);
+                index += 1;
+            }
+            b'\\' => {
+                if index + 1 >= body.len() {
+                    out.push(byte);
+                    index += 1;
+                    continue;
+                }
+                if body[index + 1] != b'u' || index + 6 > body.len() {
+                    out.extend_from_slice(&body[index..index + 2]);
+                    index += 2;
+                    continue;
+                }
+                let Some(unit) = hex4(&body[index + 2..index + 6]) else {
+                    out.extend_from_slice(&body[index..index + 6]);
+                    index += 6;
+                    continue;
+                };
+                if (0xd800..=0xdbff).contains(&unit) {
+                    if index + 12 <= body.len()
+                        && body[index + 6] == b'\\'
+                        && body[index + 7] == b'u'
+                        && hex4(&body[index + 8..index + 12])
+                            .is_some_and(|low| (0xdc00..=0xdfff).contains(&low))
+                    {
+                        out.extend_from_slice(&body[index..index + 12]);
+                        index += 12;
+                        continue;
+                    }
+                    out.extend_from_slice(b"\\ufffd");
+                    changed = true;
+                    index += 6;
+                } else if (0xdc00..=0xdfff).contains(&unit) {
+                    out.extend_from_slice(b"\\ufffd");
+                    changed = true;
+                    index += 6;
+                } else {
+                    out.extend_from_slice(&body[index..index + 6]);
+                    index += 6;
+                }
+            }
+            _ => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    changed.then_some(out)
+}
+
+fn hex4(bytes: &[u8]) -> Option<u16> {
+    let value = u16::from_str_radix(std::str::from_utf8(bytes).ok()?, 16).ok()?;
+    Some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Decoded, decode_body, repair_lone_surrogates};
+    use axum::http::HeaderValue;
+    use serde_json::json;
+
+    const JSON: &str = "application/json";
+
+    fn decoded(body: &[u8]) -> serde_json::Value {
+        let content_type = HeaderValue::from_static(JSON);
+        match decode_body(Some(&content_type), body) {
+            Decoded::Input(value) => value,
+            other => panic!(
+                "expected an input, got {}",
+                matches!(other, Decoded::Missing)
+            ),
+        }
+    }
+
+    #[test]
+    fn lone_surrogates_become_the_replacement_character() {
+        assert_eq!(
+            decoded(br#"{"json":{"name":"\ud800"}}"#),
+            json!({"name": "\u{fffd}"})
+        );
+        assert_eq!(
+            decoded(br#"{"json":{"name":"a\udc00b"}}"#),
+            json!({"name": "a\u{fffd}b"})
+        );
+        assert_eq!(
+            decoded(br#"{"json":{"name":"\ud83d\ude00"}}"#),
+            json!({"name": "😀"})
+        );
+    }
+
+    #[test]
+    fn escaped_backslashes_and_outside_text_are_untouched() {
+        assert_eq!(
+            decoded(br#"{"json":{"name":"\\ud800"}}"#),
+            json!({"name": "\\ud800"})
+        );
+        assert_eq!(
+            decoded(br#"{"json":{"name":"ok"},"note":"\ud800"}"#),
+            json!({"name": "ok"})
+        );
+        assert!(repair_lone_surrogates(br#"{"json":{"name":"plain"}}"#).is_none());
+        assert!(repair_lone_surrogates(br#"{"json":{"name":"\ud83d\ude00"}}"#).is_none());
     }
 }
 

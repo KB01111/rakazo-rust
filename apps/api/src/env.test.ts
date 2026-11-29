@@ -251,6 +251,24 @@ describe("loadEnv", () => {
     ).toThrow(/RAKAZO_AUTH_SIDECAR_TOKEN/);
   });
 
+  it("validates the notifications token", () => {
+    const token = "synthetic-notifications-token-0123456789";
+    expect(loadEnv(base).notificationsToken).toBeUndefined();
+    expect(loadEnv({ ...base, RAKAZO_NOTIFICATIONS_TOKEN: ` ${token} ` }).notificationsToken).toBe(
+      token,
+    );
+    expect(() => loadEnv({ ...base, RAKAZO_NOTIFICATIONS_TOKEN: "too-short" })).toThrow(
+      /RAKAZO_NOTIFICATIONS_TOKEN/,
+    );
+    expect(() =>
+      loadEnv({
+        ...base,
+        RAKAZO_AUTH_SIDECAR_TOKEN: token,
+        RAKAZO_NOTIFICATIONS_TOKEN: token,
+      }),
+    ).toThrow(/RAKAZO_NOTIFICATIONS_TOKEN must differ/);
+  });
+
   it("encrypts content on servers by default and fails startup on an invalid switch", () => {
     const production = {
       DATABASE_URL: base.DATABASE_URL,

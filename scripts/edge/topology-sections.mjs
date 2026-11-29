@@ -3,6 +3,7 @@
 // update, and remove through Rust and Node in both directions. Conflict and missing refusals are
 // compared byte for byte and must leave every row unchanged. The report carries booleans, counts,
 // and labels only: no ids, names chosen by a person, cookies, or bodies.
+import { createEventQueue, pumpSse } from "./edge-proof-helpers.mjs";
 import { withSystemClient } from "./topology-availability.mjs";
 
 const LIST_PATH = "/rpc/botSections/list";
@@ -89,22 +90,21 @@ export async function seedBotSectionTargets({ databaseUrl, userId, spaceId }) {
   return ids;
 }
 
-/** The seeded sections' names, ids, and section links, for exact and unchanged-on-error checks. */
-export async function readBotSectionRows({ databaseUrl, userId, ids }) {
+/** Every section, bot, and group in the Space, for exact and unchanged-on-error checks. */
+export async function readBotSectionRows({ databaseUrl, spaceId }) {
   return withSystemClient(databaseUrl, async (client) => {
     const sections = await client.query(
       `SELECT "id", "name", "position" FROM "bot_sections"
-       WHERE "userId" = $1 AND "id" = ANY($2) ORDER BY "id"`,
-      [userId, ids.sectionIds],
+       WHERE "spaceId" = $1 ORDER BY "id"`,
+      [spaceId],
     );
     const bots = await client.query(
-      `SELECT "id", "sectionId" FROM "bots" WHERE "userId" = $1 AND "id" = ANY($2) ORDER BY "id"`,
-      [userId, ids.botIds],
+      `SELECT "id", "sectionId" FROM "bots" WHERE "spaceId" = $1 ORDER BY "id"`,
+      [spaceId],
     );
     const groups = await client.query(
-      `SELECT "id", "sectionId" FROM "chat_groups"
-       WHERE "userId" = $1 AND "id" = ANY($2) ORDER BY "id"`,
-      [userId, ids.groupIds],
+      `SELECT "id", "sectionId" FROM "chat_groups" WHERE "spaceId" = $1 ORDER BY "id"`,
+      [spaceId],
     );
     return { sections: sections.rows, bots: bots.rows, groups: groups.rows };
   });
@@ -166,7 +166,7 @@ export async function proveBotSections({
 }) {
   const ids = await seedBotSectionTargets({ databaseUrl, userId, spaceId });
   const headers = { "content-type": "application/json", origin, cookie: cookieHeader() };
-  const state = () => readBotSectionRows({ databaseUrl, userId, ids });
+  const state = () => readBotSectionRows({ databaseUrl, spaceId });
   const listThroughNode = async () => {
     const response = await fetch(`${api}${LIST_PATH}`, {
       method: "POST",
@@ -358,6 +358,23 @@ export async function proveBotSections({
     nodeRemove.response.status === 200,
     `Node remove answered ${nodeRemove.response.status}: ${nodeRemove.text.slice(0, 500)}`,
   );
+  const removedByNode = JSON.parse(nodeRemove.text).json;
+  assert(
+    removedByNode.id === ids.sectionFiled &&
+      removedByNode.releasedBots === 1 &&
+      removedByNode.releasedGroups === 1,
+    `Node remove released ${removedByNode.releasedBots} bots and ${removedByNode.releasedGroups} groups`,
+  );
+  const afterNodeRemove = await state();
+  assert(
+    !afterNodeRemove.sections.some((row) => row.id === ids.sectionFiled),
+    "Node remove left the section",
+  );
+  assert(
+    afterNodeRemove.bots.find((row) => row.id === ids.botFiled)?.sectionId === null &&
+      afterNodeRemove.groups.find((row) => row.id === ids.groupFiled)?.sectionId === null,
+    "Node remove did not release its rows",
+  );
   const rustListAfterNodeRemove = await listThroughRust();
   assert(
     !rustListAfterNodeRemove.some((section) => section.id === ids.sectionFiled),
@@ -472,6 +489,18 @@ export async function proveBotSections({
     );
   }
 
+  const roster = await proveRosterSignals({
+    api,
+    edge,
+    origin,
+    cookieHeader,
+    assert,
+    rememberCookies,
+    userId,
+    spaceId,
+    databaseUrl,
+  });
+
   return {
     rustCreate: 200,
     nodeReadsRustCreate: true,
@@ -482,6 +511,8 @@ export async function proveBotSections({
     rustRemoveReleased: { bots: 1, groups: 1 },
     rustRemoveReleasedRows: true,
     nodeRemove: 200,
+    nodeRemoveReleased: { bots: 1, groups: 1 },
+    nodeRemoveReleasedRows: true,
     rustReadsNodeRemove: true,
     conflict: 409,
     conflictBodyByteEqual: true,
@@ -492,6 +523,204 @@ export async function proveBotSections({
     anonymous: 401,
     untrustedOrigin: 403,
     fallbacksStayedOnNode: fallbacks.map(([method, path]) => `${method} ${path}`),
+    rosterSignals: roster,
     routedToRust: true,
   };
+}
+
+/**
+ * Proves the roster signal Node's middleware publishes for the three write procedures reaches the
+ * notifications stream after Rust commits, including a same-name no-op rename, and that Node's own
+ * write path still publishes without the bridge. The stream's first roster frame opens it; every
+ * later one is a change. No signal is synthesized.
+ */
+async function proveRosterSignals({
+  api,
+  edge,
+  origin,
+  cookieHeader,
+  assert,
+  rememberCookies,
+  userId,
+  spaceId,
+  databaseUrl,
+}) {
+  const mark = (name) => process.stderr.write(`roster probe: ${name}\n`);
+  const withDeadline = (promise, milliseconds, label) =>
+    Promise.race([
+      promise,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`roster step timed out: ${label}`)), milliseconds),
+      ),
+    ]);
+  mark("seed");
+  const ids = await withDeadline(
+    seedBotSectionTargets({ databaseUrl, userId, spaceId }),
+    15_000,
+    "seed",
+  );
+  const headers = { "content-type": "application/json", origin, cookie: cookieHeader() };
+  const controller = new AbortController();
+  mark("open stream");
+  const streamPromise = fetch(`${edge}/rpc/notifications/subscribe`, {
+    method: "POST",
+    headers: { ...headers, accept: "text/event-stream" },
+    body: "{}",
+    signal: controller.signal,
+  });
+  // oRPC sends the response headers with the first event; a harmless preferences update opens the
+  // stream now instead of waiting for a heartbeat. It is not a roster signal.
+  const flush = await withDeadline(
+    send(edge, "/rpc/preferences/update", {
+      headers,
+      body: { chatPreferences: { streamReplies: true } },
+    }),
+    10_000,
+    "stream flush",
+  );
+  assert(
+    flush.response.status === 200,
+    `roster stream flush answered ${flush.response.status}: ${flush.text.slice(0, 500)}`,
+  );
+  const headerTimer = setTimeout(
+    () => controller.abort(new Error("roster stream headers timed out")),
+    5_000,
+  );
+  let stream;
+  try {
+    stream = await withDeadline(streamPromise, 5_000, "stream headers");
+  } finally {
+    clearTimeout(headerTimer);
+  }
+  mark("stream open");
+  if (stream.status !== 200) {
+    const text = await stream.text();
+    throw new Error(`roster stream answered ${stream.status}: ${text.slice(0, 500)}`);
+  }
+  assert(
+    (stream.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+    `roster stream content-type is ${stream.headers.get("content-type")}`,
+  );
+
+  const queue = createEventQueue();
+  const pump = pumpSse(stream, queue, controller).catch((error) => {
+    queue.fail(error instanceof Error ? error : new Error(String(error)));
+  });
+  const nextRoster = async (label) => {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      try {
+        const frame = await queue.next(Math.max(1, deadline - Date.now()));
+        if (frame?.type === "roster") {
+          mark(`roster after ${label}`);
+          return;
+        }
+      } catch (error) {
+        if (error instanceof Error && error.name === "SseTimeoutError") break;
+        throw error;
+      }
+    }
+    throw new Error(`no roster signal after ${label}`);
+  };
+
+  try {
+    // The stream opens with one roster frame; later frames are the changes under test.
+    await nextRoster("stream open");
+
+    mark("rust create");
+    const created = await withDeadline(
+      send(edge, CREATE_PATH, {
+        headers,
+        body: { botId: ids.botFree, name: "Roster Rust Section" },
+      }),
+      10_000,
+      "Rust create",
+    );
+    assert(
+      created.response.status === 200,
+      `Rust roster create answered ${created.response.status}: ${created.text.slice(0, 500)}`,
+    );
+    rememberCookies(created.response);
+    const rustSection = assertSectionBody({
+      text: created.text,
+      label: "Rust roster create",
+      assert,
+      expectedName: "Roster Rust Section",
+    });
+    await nextRoster("Rust create");
+
+    mark("rust update");
+    const renamed = await withDeadline(
+      send(edge, UPDATE_PATH, {
+        headers,
+        body: { sectionId: rustSection.id, name: "Roster Rust Renamed" },
+      }),
+      10_000,
+      "Rust update",
+    );
+    assert(
+      renamed.response.status === 200,
+      `Rust roster update answered ${renamed.response.status}: ${renamed.text.slice(0, 500)}`,
+    );
+    await nextRoster("Rust update");
+
+    // Node publishes this one too: the repository returns the section unchanged.
+    mark("rust same-name update");
+    const sameName = await withDeadline(
+      send(edge, UPDATE_PATH, {
+        headers,
+        body: { sectionId: rustSection.id, name: "Roster Rust Renamed" },
+      }),
+      10_000,
+      "Rust same-name update",
+    );
+    assert(
+      sameName.response.status === 200,
+      `Rust same-name update answered ${sameName.response.status}: ${sameName.text.slice(0, 500)}`,
+    );
+    await nextRoster("Rust same-name update");
+
+    mark("rust remove");
+    const removed = await withDeadline(
+      send(edge, REMOVE_PATH, {
+        headers,
+        body: { sectionId: rustSection.id },
+      }),
+      10_000,
+      "Rust remove",
+    );
+    assert(
+      removed.response.status === 200,
+      `Rust roster remove answered ${removed.response.status}: ${removed.text.slice(0, 500)}`,
+    );
+    await nextRoster("Rust remove");
+
+    // Control: Node's own middleware publishes for its own write, without the Rust bridge.
+    mark("node control");
+    const nodeCreated = await withDeadline(
+      send(api, CREATE_PATH, {
+        headers,
+        body: { botId: ids.botConflict, name: "Roster Node Section" },
+      }),
+      10_000,
+      "Node create",
+    );
+    assert(
+      nodeCreated.response.status === 200,
+      `Node roster create answered ${nodeCreated.response.status}: ${nodeCreated.text.slice(0, 500)}`,
+    );
+    rememberCookies(nodeCreated.response);
+    await nextRoster("Node create");
+
+    return {
+      rustCreate: true,
+      rustUpdate: true,
+      rustSameNameUpdate: true,
+      rustRemove: true,
+      nodeControl: true,
+    };
+  } finally {
+    controller.abort();
+    await pump.catch(() => undefined);
+  }
 }

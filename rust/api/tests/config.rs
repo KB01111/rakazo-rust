@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use rakazo_api_health::config::{
     AUTH_SIDECAR_TOKEN_ENV, Config, DATABASE_URL_ENV, DB_POOL_MAX_ENV, DEFAULT_MAX_UPLOAD_SIZE_MB,
-    DEFAULT_WEB_ORIGIN, INTERNAL_URL_ENV, LISTEN_ENV, MAX_UPLOAD_SIZE_MB_ENV, WEB_ORIGIN_ENV,
-    WebOrigin,
+    DEFAULT_WEB_ORIGIN, INTERNAL_URL_ENV, LISTEN_ENV, MAX_UPLOAD_SIZE_MB_ENV,
+    NOTIFICATIONS_TOKEN_ENV, WEB_ORIGIN_ENV, WebOrigin,
 };
 
 const SECRET: &str = "synthetic-secret-password";
@@ -63,6 +63,33 @@ fn optional_values_take_their_defaults() {
         "http://api:3100/internal/auth/session"
     );
     assert_eq!(config.rpc_body_limit(), 16 * 1024 * 1024);
+}
+
+#[test]
+fn notifications_token_is_optional_and_validated() {
+    let mut enabled = valid();
+    enabled.insert(
+        NOTIFICATIONS_TOKEN_ENV.to_string(),
+        "synthetic-notifications-token-0123456789".to_string(),
+    );
+    let config = Config::from_values(&enabled).unwrap();
+    assert_eq!(
+        config
+            .notifications_token
+            .as_ref()
+            .map(|token| token.as_str()),
+        Some("synthetic-notifications-token-0123456789")
+    );
+    assert_eq!(
+        config.internal_roster_url().as_str(),
+        "http://api:3100/internal/notifications/roster"
+    );
+    assert!(!format!("{config:?}").contains("synthetic-notifications-token"));
+    assert!(format!("{config:?}").contains("NotificationsToken(<redacted>)"));
+
+    let mut short = valid();
+    short.insert(NOTIFICATIONS_TOKEN_ENV.to_string(), "short".to_string());
+    assert!(Config::from_values(&short).is_err());
 }
 
 #[test]

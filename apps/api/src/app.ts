@@ -156,6 +156,7 @@ import { mountMeetingWebhook } from "./meetings/meeting-routes.js";
 import { startMessagingRuntime } from "./messaging/messaging-runtime.js";
 import { settleWithTimeout } from "./messaging/team-chat-startup.js";
 import { recordSignInEnded } from "./models/model-connect-analytics.js";
+import { mountRosterNotifications } from "./notifications/roster-route.js";
 import { createRouter, routerEnv } from "./router.js";
 import { handleHttpError } from "./rpc-errors.js";
 import type { SpaceDeletionDeps } from "./spaces/space-deletion.js";
@@ -764,6 +765,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   });
   app.use("*", sendRenewedCookies);
   mountAuthSidecar(app, { env, requestSession });
+  // Topology and other Rust-owned writes signal the same roster change the RPC middleware does.
+  mountRosterNotifications(app, { env, events });
   // Session and account replies must never be stored by a client or an HTTP cache.
   for (const path of ["/api/auth/*", "/rpc/*"]) {
     app.use(path, async (c, next) => {

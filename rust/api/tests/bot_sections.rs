@@ -25,6 +25,7 @@ use rakazo_api_health::bot_sections::{
     router as sections_router,
 };
 use rakazo_api_health::config::AuthSidecarToken;
+use rakazo_api_health::roster::RosterSignal;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex, oneshot};
 use tokio::task::JoinHandle;
@@ -258,6 +259,14 @@ async fn start_sections(
     reply: StubReply,
     store: SectionStore,
 ) -> (TestServer, TestServer, Arc<Mutex<Vec<Recorded>>>) {
+    start_sections_with_roster(reply, store, None).await
+}
+
+async fn start_sections_with_roster(
+    reply: StubReply,
+    store: SectionStore,
+    roster: Option<RosterSignal>,
+) -> (TestServer, TestServer, Arc<Mutex<Vec<Recorded>>>) {
     let (stub, seen) = start_stub(reply).await;
     let state = BotSectionsState::with_limits(
         auth_client(&stub.base, Duration::from_secs(2)),
@@ -265,9 +274,23 @@ async fn start_sections(
         16 * 1024 * 1024,
         10,
         store,
+        roster,
     )
     .unwrap();
     (TestServer::start(sections_router(state)).await, stub, seen)
+}
+
+/// A roster signal that records the Space each successful write names.
+fn recording_roster() -> (RosterSignal, Arc<Mutex<Vec<String>>>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&seen);
+    let signal = RosterSignal::new(move |space_id| {
+        let capture = Arc::clone(&capture);
+        async move {
+            capture.lock().await.push(space_id);
+        }
+    });
+    (signal, seen)
 }
 
 struct Reply {
@@ -495,6 +518,53 @@ async fn update_and_remove_serve_node_bytes() {
     assert_eq!(calls.update[0].section_id, "section-1");
     assert_eq!(calls.update[0].name, "Renamed");
     assert_eq!(calls.remove[0].section_id, "section-1");
+}
+
+#[tokio::test]
+async fn writes_publish_the_same_roster_signal_as_node() {
+    let (store, _) = ok_store();
+    let (roster, published) = recording_roster();
+    let (route, _stub, _) = start_sections_with_roster(actor_reply(), store, Some(roster)).await;
+
+    let created = post_json(&route.base, BOT_SECTIONS_CREATE_PATH, CREATE_INPUT).await;
+    assert_eq!(created.status, 200);
+    // The stub store returns the same section for every update, so this also covers Node's
+    // same-name no-op, which still publishes.
+    let updated = post_json(&route.base, BOT_SECTIONS_UPDATE_PATH, UPDATE_INPUT).await;
+    assert_eq!(updated.status, 200);
+    let removed = post_json(&route.base, BOT_SECTIONS_REMOVE_PATH, REMOVE_INPUT).await;
+    assert_eq!(removed.status, 200);
+    assert_eq!(
+        published.lock().await.as_slice(),
+        ["space-1", "space-1", "space-1"]
+    );
+
+    // A list reads the roster; it does not change it.
+    let listed = post_json(&route.base, BOT_SECTIONS_LIST_PATH, "{}").await;
+    assert_eq!(listed.status, 200);
+    assert_eq!(published.lock().await.len(), 3);
+}
+
+#[tokio::test]
+async fn refused_writes_do_not_publish_a_roster_signal() {
+    for make in [
+        || SectionError::NotFound,
+        || SectionError::NameConflict,
+        || SectionError::SpaceDeleting,
+    ] {
+        let (roster, published) = recording_roster();
+        let (route, _stub, _) =
+            start_sections_with_roster(actor_reply(), error_store(make), Some(roster)).await;
+        for (path, body) in [
+            (BOT_SECTIONS_CREATE_PATH, CREATE_INPUT),
+            (BOT_SECTIONS_UPDATE_PATH, UPDATE_INPUT),
+            (BOT_SECTIONS_REMOVE_PATH, REMOVE_INPUT),
+        ] {
+            let response = post_json(&route.base, path, body).await;
+            assert_ne!(response.status, 200);
+        }
+        assert!(published.lock().await.is_empty());
+    }
 }
 
 #[tokio::test]
@@ -766,6 +836,7 @@ async fn route_limits_a_signed_in_body_but_not_a_signed_out_one() {
         16 * 1024 * 1024,
         10,
         store,
+        None,
     )
     .unwrap();
     let signed_out = TestServer::start(sections_router(state)).await;
@@ -872,6 +943,7 @@ async fn route_never_echoes_the_sidecar_token() {
         16 * 1024 * 1024,
         10,
         ok_store().0,
+        None,
     )
     .unwrap();
     let route = TestServer::start(sections_router(state)).await;

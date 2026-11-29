@@ -49,6 +49,14 @@ describe("local and topology compose proxy passthrough", () => {
     expect(compose.services["api-health"]?.environment?.RAKAZO_AUTH_SIDECAR_TOKEN).toBe(token);
     expect(compose.services.worker?.environment).not.toHaveProperty("RAKAZO_AUTH_SIDECAR_TOKEN");
   });
+
+  it("gives the topology notifications token only to api and api-health", () => {
+    const compose = loadCompose("infra/compose/docker-compose.topology.yml");
+    const token = "topology-only-notifications-token-at-least-32-characters";
+    expect(compose.services.api?.environment?.RAKAZO_NOTIFICATIONS_TOKEN).toBe(token);
+    expect(compose.services["api-health"]?.environment?.RAKAZO_NOTIFICATIONS_TOKEN).toBe(token);
+    expect(compose.services.worker?.environment).not.toHaveProperty("RAKAZO_NOTIFICATIONS_TOKEN");
+  });
 });
 
 describe("source-checkout compose postgres hardening", () => {

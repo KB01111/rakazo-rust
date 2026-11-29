@@ -19,6 +19,7 @@ describe.skipIf(!databaseUrl)("raw routes", () => {
   const stubMeetingEnv = () => {
     vi.stubEnv("MEETING_PROVIDER", "emulator");
     vi.stubEnv("MEETING_PUBLIC_ORIGIN", "https://meetings.example.test");
+    vi.stubEnv("RAKAZO_NOTIFICATIONS_TOKEN", "raw-routes-notifications-token-0123456789");
   };
   beforeEach(stubMeetingEnv);
 

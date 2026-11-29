@@ -113,6 +113,7 @@ async function startRust({ internal, database }) {
     "RAKAZO_API_LISTEN",
     "RAKAZO_API_DB_POOL_MAX",
     "RAKAZO_AUTH_SIDECAR_TOKEN",
+    "RAKAZO_NOTIFICATIONS_TOKEN",
     "WEB_ORIGIN",
     "MAX_UPLOAD_SIZE_MB",
   ]) {
@@ -627,15 +628,49 @@ function isSeededSection(ids, id) {
   ].includes(id);
 }
 
-function comparable(body, ids, options = {}) {
-  const parsed = JSON.parse(body);
-  if (options.generated && !isSeededSection(ids, parsed.json.id)) {
-    parsed.json.id = "<generated>";
-    parsed.json.createdAt = "<timestamp>";
-    parsed.json.updatedAt = "<timestamp>";
+/** Replaces exactly one occurrence, so a key keeps its position and every other byte stays. */
+function replaceOnce(text, needle, replacement, label) {
+  const index = text.indexOf(needle);
+  assert.ok(index >= 0, `${label}: ${needle} was not in the body`);
+  return text.slice(0, index) + replacement + text.slice(index + needle.length);
+}
+
+/**
+ * The raw reply with only generated ids and runtime timestamps replaced. Field order, escaping,
+ * number formatting, and every other byte are compared exactly as each side wrote them.
+ */
+function comparableBody(body, ids, options = {}) {
+  if (!options.generated && !options.updated) return body;
+  const value = JSON.parse(body).json;
+  let text = body;
+  if (options.generated && !isSeededSection(ids, value.id)) {
+    text = replaceOnce(
+      text,
+      `"id":${JSON.stringify(value.id)}`,
+      '"id":"<generated>"',
+      "generated id",
+    );
+    text = replaceOnce(
+      text,
+      `"createdAt":${JSON.stringify(value.createdAt)}`,
+      '"createdAt":"<timestamp>"',
+      "createdAt",
+    );
+    text = replaceOnce(
+      text,
+      `"updatedAt":${JSON.stringify(value.updatedAt)}`,
+      '"updatedAt":"<timestamp>"',
+      "updatedAt",
+    );
+  } else if (options.updated) {
+    text = replaceOnce(
+      text,
+      `"updatedAt":${JSON.stringify(value.updatedAt)}`,
+      '"updatedAt":"<timestamp>"',
+      "updatedAt",
+    );
   }
-  if (options.updated) parsed.json.updatedAt = "<timestamp>";
-  return parsed;
+  return text;
 }
 
 /** Asserts a runtime timestamp is Prisma/JS ISO milliseconds and not a seeded value. */
@@ -644,6 +679,50 @@ function assertRuntimeTimestamps(value, label) {
     assert.match(value[field], ISO_MILLISECONDS, `${label}: ${field}`);
     assert.notEqual(value[field], FIXTURE_TIME, `${label}: ${field} was not written`);
   }
+}
+
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+/**
+ * Waits until a backend running a query matching `like` is blocked by one of `blockers`, and
+ * returns its pid. This replaces a fixed sleep: the test proceeds the moment the database reports
+ * the wait, and fails if the wait never happens.
+ */
+async function waitForBlockedQuery(observer, like, blockers) {
+  const deadline = Date.now() + 10_000;
+  let last = [];
+  while (Date.now() < deadline) {
+    const { rows } = await observer.query(
+      `SELECT pid, state, wait_event_type, wait_event, query, pg_blocking_pids(pid) AS blockers
+       FROM pg_stat_activity
+       WHERE datname = current_database() AND pid <> pg_backend_pid() AND query LIKE $1`,
+      [like],
+    );
+    last = rows;
+    const match = rows.find((row) => row.blockers.some((pid) => blockers.includes(pid)));
+    if (match) return match.pid;
+    await sleep(25);
+  }
+  const dump = await observer.query(
+    `SELECT pid, state, wait_event_type, wait_event, left(query, 80) AS query,
+            pg_blocking_pids(pid) AS blockers
+     FROM pg_stat_activity
+     WHERE datname = current_database() AND pid <> pg_backend_pid()`,
+  );
+  throw new Error(
+    `timed out waiting for a blocked query like ${like}; matches: ${JSON.stringify(last)}; all: ${JSON.stringify(dump.rows)}`,
+  );
+}
+
+/** Waits until `pid` is blocked by `blockerPid`. */
+async function waitForBlocker(observer, pid, blockerPid) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const { rows } = await observer.query("SELECT pg_blocking_pids($1) AS blockers", [pid]);
+    if ((rows[0]?.blockers ?? []).includes(blockerPid)) return;
+    await sleep(25);
+  }
+  throw new Error(`timed out waiting for backend ${pid} to be blocked by ${blockerPid}`);
 }
 
 const CASES = [
@@ -793,6 +872,23 @@ const CASES = [
     input: (ids) => ({ sectionId: ids.sectionGamma, name: "😀".repeat(60) }),
     updated: true,
     expectedName: "😀".repeat(60),
+  },
+  {
+    // Node keeps a lone surrogate through validation, then its database encoding stored and
+    // looked up U+FFFD. The Rust decoder repairs the escape the same way.
+    name: "create-lone-surrogate",
+    route: CREATE_ROUTE,
+    input: (ids) => ({ botId: ids.botFree, name: "\uD800" }),
+    generated: true,
+    expectedName: "\uFFFD",
+    expectedPosition: 3,
+  },
+  {
+    name: "update-lone-surrogate",
+    route: UPDATE_ROUTE,
+    input: (ids) => ({ sectionId: ids.sectionGamma, name: "x\uDC00" }),
+    updated: true,
+    expectedName: "x\uFFFD",
   },
   {
     name: "remove-filed",
@@ -978,10 +1074,10 @@ test("botSections matches Node byte for byte and row for row", {
     assert.deepEqual(rustBefore, nodeBefore, `${testCase.name}: fixtures differ`);
     assert.equal(rustReply.status, node.status, `${testCase.name}: status`);
     const options = { generated: testCase.generated, updated: testCase.updated };
-    assert.deepEqual(
-      comparable(rustReply.body, ids, options),
-      comparable(node.body, ids, options),
-      `${testCase.name}: body`,
+    assert.equal(
+      comparableBody(rustReply.body, ids, options),
+      comparableBody(node.body, ids, options),
+      `${testCase.name}: body bytes`,
     );
 
     if (node.status === 200 && testCase.route !== LIST_ROUTE) {
@@ -1191,11 +1287,11 @@ test("botSections waits on Node's Space advisory lock and section row lock", {
     }
   });
 
+  // A create and a rename wait on the Space advisory lock.
   for (const [label, implementation] of [
     ["Node", "node"],
     ["Rust", "rust"],
   ]) {
-    // A create and a rename wait on the Space advisory lock.
     const ids = caseIds(stamp, `space-lock-${label.toLowerCase()}`);
     await fresh(ids);
     const actor = actorFor(ids.owner, ids.spaceA);
@@ -1228,7 +1324,9 @@ test("botSections waits on Node's Space advisory lock and section row lock", {
     await reset(ids);
   }
 
-  // A remove waits on the section row lock, and a move into that row waits on the same lock.
+  // A move into the section waits on the holder's row lock, and the remove queues behind the move.
+  // `pg_blocking_pids` proves both waits; the move commits first so the remove is never left
+  // waiting on the mover's foreign-key key-share past the test's deadline.
   {
     const ids = caseIds(stamp, "row-lock");
     await fresh(ids);
@@ -1236,36 +1334,44 @@ test("botSections waits on Node's Space advisory lock and section row lock", {
     stub.set(actor);
     const holder = await client();
     const mover = await client();
+    const observer = await client();
+    const holderPid = (await holder.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+    const moverPid = (await mover.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
 
     await holder.query("BEGIN");
     await holder.query('SELECT "id" FROM "bot_sections" WHERE "id" = $1 FOR UPDATE', [
-      ids.sectionAlpha,
+      ids.sectionGamma,
     ]);
-    const remove = request(rust.url, REMOVE_ROUTE, { input: { sectionId: ids.sectionAlpha } });
-    await assertPending(remove, "Rust remove");
 
     await mover.query("BEGIN");
     await mover.query("SELECT set_config('app.space_id', $1, true)", [ids.spaceA]);
     const move = mover
-      .query('UPDATE "bots" SET "sectionId" = $1 WHERE "id" = $2', [ids.sectionAlpha, ids.botFree])
+      .query('UPDATE "bots" SET "sectionId" = $1 WHERE "id" = $2', [ids.sectionGamma, ids.botFree])
       .then(
         () => "moved",
         (error) => error,
       );
-    const movedEarly = await Promise.race([
-      move,
-      new Promise((resolve) => setTimeout(() => resolve("waiting"), 300)),
+    await waitForBlockedQuery(observer, '%UPDATE "bots" SET "sectionId"%', [holderPid]);
+
+    const remove = request(rust.url, REMOVE_ROUTE, { input: { sectionId: ids.sectionGamma } });
+    const removePid = await waitForBlockedQuery(observer, '%FROM "bot_sections"%FOR UPDATE%', [
+      holderPid,
+      moverPid,
     ]);
-    assert.equal(movedEarly, "waiting", "a move into the locked section did not wait");
 
     await holder.query("ROLLBACK");
+    // The move queued first and now holds the row key-share; the remove must wait for its commit.
+    await waitForBlocker(observer, removePid, moverPid);
+    await mover.query("COMMIT");
+
     const removed = await remove;
     assert.equal(removed.status, 200, "Rust remove status");
-    const moved = await move;
-    // Either the move committed before the delete, or the delete won and the foreign key refused
-    // it. Both outcomes show the move waited for the lock instead of reading a half-deleted row.
-    assert.ok(moved === "moved" || moved?.code === "23503", `unexpected move outcome: ${moved}`);
-    await mover.query("ROLLBACK").catch(() => undefined);
+    assert.deepEqual(
+      [JSON.parse(removed.body).json.releasedBots, JSON.parse(removed.body).json.releasedGroups],
+      [1, 0],
+      "Rust remove released counts after the move",
+    );
+    assert.equal(await move, "moved", "the move did not complete");
     await reset(ids);
   }
 });

@@ -17,7 +17,9 @@ pub const DATABASE_URL_ENV: &str = "DATABASE_URL";
 pub const INTERNAL_URL_ENV: &str = "RAKAZO_API_INTERNAL_URL";
 pub const DB_POOL_MAX_ENV: &str = "RAKAZO_API_DB_POOL_MAX";
 pub const AUTH_SIDECAR_TOKEN_ENV: &str = "RAKAZO_AUTH_SIDECAR_TOKEN";
+pub const NOTIFICATIONS_TOKEN_ENV: &str = "RAKAZO_NOTIFICATIONS_TOKEN";
 pub const AUTH_SIDECAR_PATH: &str = "/internal/auth/session";
+pub const ROSTER_NOTIFICATIONS_PATH: &str = "/internal/notifications/roster";
 pub const WEB_ORIGIN_ENV: &str = "WEB_ORIGIN";
 pub const MAX_UPLOAD_SIZE_MB_ENV: &str = "MAX_UPLOAD_SIZE_MB";
 
@@ -31,12 +33,13 @@ const MIN_RPC_REQUEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_UPLOAD_SIZE_MB_CEILING: u64 = 4_294_967_295;
 const MIB: u64 = 1024 * 1024;
 
-const ENV_NAMES: [&str; 7] = [
+const ENV_NAMES: [&str; 8] = [
     LISTEN_ENV,
     DATABASE_URL_ENV,
     INTERNAL_URL_ENV,
     DB_POOL_MAX_ENV,
     AUTH_SIDECAR_TOKEN_ENV,
+    NOTIFICATIONS_TOKEN_ENV,
     WEB_ORIGIN_ENV,
     MAX_UPLOAD_SIZE_MB_ENV,
 ];
@@ -51,6 +54,8 @@ pub struct Config {
     pub max_upload_size_bytes: u64,
     /// The dedicated auth sidecar credential. The presets route mounts only when this is set.
     pub auth_sidecar_token: Option<AuthSidecarToken>,
+    /// The dedicated roster-notification credential. The bot-section routes signal only when set.
+    pub notifications_token: Option<NotificationsToken>,
 }
 
 /// A dedicated credential that never appears in `Debug` output or an error message.
@@ -75,6 +80,30 @@ impl AuthSidecarToken {
 impl fmt::Debug for AuthSidecarToken {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("AuthSidecarToken(<redacted>)")
+    }
+}
+
+/// The dedicated roster-notification credential, never shown in `Debug` output or an error.
+#[derive(Clone, PartialEq, Eq)]
+pub struct NotificationsToken(String);
+
+impl NotificationsToken {
+    /// Node accepts a dedicated secret of at least 32 JavaScript string units.
+    pub fn new(value: &str) -> Result<Self, ConfigError> {
+        if value.encode_utf16().count() < 32 {
+            return Err(ConfigError::ShortNotificationsToken);
+        }
+        Ok(Self(value.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for NotificationsToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("NotificationsToken(<redacted>)")
     }
 }
 
@@ -229,6 +258,9 @@ impl Config {
         let auth_sidecar_token = optional(values, AUTH_SIDECAR_TOKEN_ENV)
             .map(|value| AuthSidecarToken::new(&value))
             .transpose()?;
+        let notifications_token = optional(values, NOTIFICATIONS_TOKEN_ENV)
+            .map(|value| NotificationsToken::new(&value))
+            .transpose()?;
 
         Ok(Self {
             listen,
@@ -238,6 +270,7 @@ impl Config {
             web_origin,
             max_upload_size_bytes: max_upload_size_mb * MIB,
             auth_sidecar_token,
+            notifications_token,
         })
     }
 
@@ -254,6 +287,15 @@ impl Config {
     pub fn internal_session_url(&self) -> Url {
         let mut url = self.internal_url.clone();
         url.set_path(AUTH_SIDECAR_PATH);
+        url.set_query(None);
+        url.set_fragment(None);
+        url
+    }
+
+    /// Node's private roster-notification endpoint.
+    pub fn internal_roster_url(&self) -> Url {
+        let mut url = self.internal_url.clone();
+        url.set_path(ROSTER_NOTIFICATIONS_PATH);
         url.set_query(None);
         url.set_fragment(None);
         url
@@ -337,6 +379,8 @@ pub enum ConfigError {
     InvalidPoolMax,
     #[error("RAKAZO_AUTH_SIDECAR_TOKEN must be at least 32 characters")]
     ShortAuthSidecarToken,
+    #[error("RAKAZO_NOTIFICATIONS_TOKEN must be at least 32 characters")]
+    ShortNotificationsToken,
     #[error("WEB_ORIGIN must be an absolute http(s) URL")]
     InvalidWebOrigin,
     #[error(
@@ -349,6 +393,8 @@ pub enum ConfigError {
     HttpClient,
     #[error("the auth sidecar HTTP client could not be built")]
     AuthHttpClient,
+    #[error("the roster notification HTTP client could not be built")]
+    RosterHttpClient,
     #[error("the source-presets body could not be built")]
     PresetsBody,
 }
@@ -364,6 +410,7 @@ impl fmt::Debug for Config {
             .field("web_origin", &self.web_origin)
             .field("max_upload_size_bytes", &self.max_upload_size_bytes)
             .field("auth_sidecar_token", &self.auth_sidecar_token)
+            .field("notifications_token", &self.notifications_token)
             .finish()
     }
 }

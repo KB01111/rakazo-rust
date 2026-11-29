@@ -37,6 +37,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use crate::auth::{AuthClient, SessionOutcome};
 use crate::config::{Config, ConfigError, WebOrigin};
 use crate::db::is_database_outage;
+use crate::roster::RosterSignal;
 use crate::rpc;
 
 pub const BOT_SECTIONS_LIST_PATH: &str = "/rpc/botSections/list";
@@ -227,6 +228,7 @@ pub struct BotSectionsState {
     body_limit: u64,
     too_large_body: Arc<[u8]>,
     sections: SectionStore,
+    roster: Option<RosterSignal>,
 }
 
 impl BotSectionsState {
@@ -234,6 +236,7 @@ impl BotSectionsState {
         auth: AuthClient,
         config: &Config,
         sections: SectionStore,
+        roster: Option<RosterSignal>,
     ) -> Result<Self, ConfigError> {
         Self::with_web_origin(
             auth,
@@ -241,6 +244,7 @@ impl BotSectionsState {
             config.rpc_body_limit(),
             config.max_upload_size_mib(),
             sections,
+            roster,
         )
     }
 
@@ -250,6 +254,7 @@ impl BotSectionsState {
         body_limit: u64,
         upload_mib: u64,
         sections: SectionStore,
+        roster: Option<RosterSignal>,
     ) -> Result<Self, ConfigError> {
         Self::with_web_origin(
             auth,
@@ -257,6 +262,7 @@ impl BotSectionsState {
             body_limit,
             upload_mib,
             sections,
+            roster,
         )
     }
 
@@ -266,6 +272,7 @@ impl BotSectionsState {
         body_limit: u64,
         upload_mib: u64,
         sections: SectionStore,
+        roster: Option<RosterSignal>,
     ) -> Result<Self, ConfigError> {
         Ok(Self {
             auth: Arc::new(auth),
@@ -273,6 +280,7 @@ impl BotSectionsState {
             body_limit,
             too_large_body: Arc::from(rpc::too_large_body(upload_mib)),
             sections,
+            roster,
         })
     }
 }
@@ -328,7 +336,10 @@ async fn create_route(State(state): State<BotSectionsState>, request: Request) -
                         name: input.name,
                     };
                     match state.sections.create(request).await {
-                        Ok(section) => section_body_response(&section),
+                        Ok(section) => {
+                            publish_roster(&state, space_id).await;
+                            section_body_response(&section)
+                        }
                         Err(error) => section_error_response(error),
                     }
                 }
@@ -359,7 +370,10 @@ async fn update_route(State(state): State<BotSectionsState>, request: Request) -
                         name: input.name,
                     };
                     match state.sections.update(request).await {
-                        Ok(section) => section_body_response(&section),
+                        Ok(section) => {
+                            publish_roster(&state, space_id).await;
+                            section_body_response(&section)
+                        }
                         Err(error) => section_error_response(error),
                     }
                 }
@@ -389,10 +403,13 @@ async fn remove_route(State(state): State<BotSectionsState>, request: Request) -
                         section_id: input.section_id,
                     };
                     match state.sections.remove_section(request).await {
-                        Ok(removed) => match removed_body(&removed) {
-                            Ok(body) => rpc::json_response(StatusCode::OK, &body),
-                            Err(_) => internal_error_response(),
-                        },
+                        Ok(removed) => {
+                            publish_roster(&state, space_id).await;
+                            match removed_body(&removed) {
+                                Ok(body) => rpc::json_response(StatusCode::OK, &body),
+                                Err(_) => internal_error_response(),
+                            }
+                        }
                         Err(error) => section_error_response(error),
                     }
                 }
@@ -408,6 +425,14 @@ async fn remove_route(State(state): State<BotSectionsState>, request: Request) -
 
 async fn not_found() -> StatusCode {
     StatusCode::NOT_FOUND
+}
+
+/// Publishes the roster change Node's middleware publishes for the same RPC. The write has already
+/// committed; a failed or slow publish never changes the response.
+async fn publish_roster(state: &BotSectionsState, space_id: &str) {
+    if let Some(roster) = &state.roster {
+        roster.publish(space_id).await;
+    }
 }
 
 /// Reads Node's signed-in body ceiling, then decodes the oRPC envelope.

@@ -22,6 +22,7 @@ pub mod degraded;
 pub mod health;
 pub mod presets;
 pub mod rls;
+pub mod roster;
 pub mod rpc;
 
 pub use auth::{AuthClient, SessionOutcome, SidecarReply};
@@ -43,6 +44,7 @@ pub use db::{DATABASE_CHECK_TIMEOUT, Database, Probe};
 pub use degraded::{DEGRADED_CHECK_TIMEOUT, Degraded};
 pub use health::HealthState;
 pub use presets::PresetsState;
+pub use roster::RosterSignal;
 
 /// The complete service: health, readiness, and the public integration-claims route.
 pub fn router(health_state: HealthState, claims_state: ClaimsState) -> axum::Router {
