@@ -437,7 +437,7 @@ async fn both_copies_resolve_and_saves_replace_their_match() {
 
     // Another creator's rule in the same Space, on the same match, must survive both the
     // replacement above and a remove attempt by the actor. Dropping `createdByUserId` from the
-    // load or the delete would remove it.
+    // load or the remove would remove it.
     let other_creator_rule = format!("{}-other-creator-rule", fixture.stamp);
     fixture
         .seed_rule(

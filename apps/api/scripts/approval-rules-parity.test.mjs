@@ -1090,23 +1090,65 @@ test("approvalRules matches Node byte for byte and row for row", {
     assert.equal(rustReply.body, node.body, `${label}: body`);
   }
 
-  // oRPC's content-type decoding.
-  const contentTypeBody = Buffer.from(
-    JSON.stringify({
-      json: { effect: "deny", matchKind: "tool", matchValue: "Content" },
-    }),
-  );
-  for (const [label, spec] of [
-    ["missing", { body: contentTypeBody }],
-    ["empty", { body: contentTypeBody, contentType: "" }],
-    ["json patch", { body: contentTypeBody, contentType: "application/json-patch+json" }],
-    ["json charset", { body: contentTypeBody, contentType: "application/json; charset=utf-8" }],
+  // oRPC's content-type decoding. Each probe runs on its own fresh fixture for Node and again for
+  // Rust, so a successful save returns a generated rule and no probe can see another's state.
+  const contentTypeIds = caseIds(stamp, "content-type");
+  const contentTypeActor = actorFor(contentTypeIds.owner, contentTypeIds.spaceA);
+  async function onFreshContentTypeState(work) {
+    await createFixture(prisma, contentTypeIds);
+    created.push({ ids: contentTypeIds });
+    try {
+      return await work();
+    } finally {
+      await destroyFixture(prisma, contentTypeIds);
+      created.pop();
+    }
+  }
+  for (const [label, contentType, expectedStatus] of [
+    ["missing", undefined, 200],
+    ["empty", "", 200],
+    ["json patch", "application/json-patch+json", 200],
+    ["json charset", "application/json; charset=utf-8", 200],
+    ["mixed case", "Application/JSON", 400],
   ]) {
-    const node = await runNode(prisma, validationActor, SET_ROUTE, spec);
-    stub.set(validationActor);
-    const rustReply = await request(rust.url, SET_ROUTE, spec);
-    assert.equal(rustReply.status, node.status, `content-type ${label}: status`);
-    assert.equal(rustReply.body, node.body, `content-type ${label}: body`);
+    const matchValue = `Content probe ${label}`;
+    const spec = {
+      body: Buffer.from(
+        JSON.stringify({ json: { effect: "deny", matchKind: "tool", matchValue } }),
+      ),
+      ...(contentType === undefined ? {} : { contentType }),
+    };
+    const node = await onFreshContentTypeState(() =>
+      runNode(prisma, contentTypeActor, SET_ROUTE, spec),
+    );
+    const rustReply = await onFreshContentTypeState(() => {
+      stub.set(contentTypeActor);
+      return request(rust.url, SET_ROUTE, spec);
+    });
+    assert.equal(node.status, expectedStatus, `content-type ${label}: Node status`);
+    assert.equal(rustReply.status, expectedStatus, `content-type ${label}: Rust status`);
+    if (expectedStatus === 200) {
+      assert.equal(
+        comparableBody(rustReply.body, contentTypeIds, { generated: true }),
+        comparableBody(node.body, contentTypeIds, { generated: true }),
+        `content-type ${label}: body`,
+      );
+      const rule = JSON.parse(node.body).json;
+      assert.deepEqual(
+        Object.keys(rule),
+        ["id", "effect", "matchKind", "matchValue", "createdAt"],
+        `content-type ${label}: field order`,
+      );
+      assert.equal(rule.matchValue, matchValue, `content-type ${label}: matchValue`);
+      assert.match(rule.createdAt, ISO_MILLISECONDS, `content-type ${label}: createdAt`);
+    } else {
+      assert.equal(rustReply.body, node.body, `content-type ${label}: body`);
+      assert.match(
+        node.body,
+        /"expected":"object".*"message":"Invalid input: expected object, received undefined"/,
+        `content-type ${label}: Node did not decode no input`,
+      );
+    }
   }
 
   // Node's own handler outage, captured through the real Hono RPC route.

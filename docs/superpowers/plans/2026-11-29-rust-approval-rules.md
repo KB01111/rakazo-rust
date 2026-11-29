@@ -6,7 +6,7 @@ Port `approvalRules.list`, `.set`, and `.remove` to Rust with Node's exact setti
 
 ## Status
 
-Implemented 2026-11-29 in `rust/api/src/approval_rules.rs`, with the shared `rust/api/src/js.rs` and `rust/api/src/ids.rs` helpers extracted from `bot_sections`. Node parity is byte- and row-for-row on PostgreSQL 18 for 23 fresh-state cases plus 4 content-type probes, then validation, the settings-lock 500, both outage paths, tenant isolation, and the per-match lock. The three edge routes are exact raw POSTs in the disposable topology only.
+Implemented 2026-11-29 in `rust/api/src/approval_rules.rs`, with the shared `rust/api/src/js.rs` and `rust/api/src/ids.rs` helpers extracted from `bot_sections`. Node parity is byte- and row-for-row on PostgreSQL 18 for 23 fresh-state cases, then four JSON content-type probes and a mixed-case refusal, each on fresh identical Node/Rust states, then validation, the settings-lock 500, both outage paths, tenant isolation, and the per-match lock. The three edge routes are exact raw POSTs in the disposable topology only.
 
 ## Contract
 
@@ -63,7 +63,7 @@ Exact status/body for:
 ### Real PostgreSQL
 
 - `rust/api/tests/approval_rules_postgres.rs` (4 cases): both copies resolve through the explicit scope and the override; replacement by effect and spelling; exact re-save keeps the id and timestamp; another creator's rule in the same Space survives a save and a remove; a missing membership is the generic error; a reused pool connection keeps no `app.*` setting; `set` waits on the membership row lock; two different-effect saves serialize on the per-match lock and leave one rule.
-- `apps/api/scripts/approval-rules-parity.test.mjs`: 23 fresh-state cases plus 4 content-type probes on two fresh identical Node/Rust states, comparing the raw response after replacing only generated ids and runtime timestamps, plus every `user_action_approval_rules` and `action_approval_rules` row. Covers account and Space copies, explicit and implicit scope, order, trim, case-insensitive replacement, exact re-save, another user's account match staying, another creator's same-Space rule staying through a save and a remove, legacy category, missing membership 500, missing remove ok, wrong-copy remove, and the four content-type probes. Also compares validation, both outage paths, tenant RLS isolation, and proves both implementations wait on the same advisory lock.
+- `apps/api/scripts/approval-rules-parity.test.mjs`: 23 fresh-state cases, then four JSON content-type probes (missing, empty, `application/json-patch+json`, and `application/json; charset=utf-8`, each 200 with the returned rule) and a mixed-case `Application/JSON` refusal (400, no input), each on two fresh identical Node/Rust states. Raw responses are compared after replacing only generated ids and runtime timestamps, plus every `user_action_approval_rules` and `action_approval_rules` row for the cases. Covers account and Space copies, explicit and implicit scope, order, trim, case-insensitive replacement, exact re-save, another user's account match staying, another creator's same-Space rule staying through a save and a remove, legacy category, missing membership 500, missing remove ok, and wrong-copy remove. Also compares validation, both outage paths, tenant RLS isolation, and proves both implementations wait on the same advisory lock.
 
 ### Topology
 
