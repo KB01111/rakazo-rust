@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/dependency-security.yml"
       - "scripts/checks/dependency-audit.mjs"
+      - "scripts/checks/dependency-security-preflight.sh"
       - "pnpm-lock.yaml"
       # Its auditConfig lists the advisories the audit ignores.
       - "pnpm-workspace.yaml"
@@ -126,26 +127,7 @@ jobs:
         id: presence
         env:
           IMAGE_REF: ghcr.io/kb01111/rakazo/${{ matrix.image }}:${{ matrix.tag }}
-        run: |
-          set +e
-          error=$(docker manifest inspect "$IMAGE_REF" 2>&1 >/dev/null)
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          elif printf '%s' "$error" | grep -Eiq 'no such manifest|manifest unknown|not found|404'; then
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Skipping $IMAGE_REF: the tag is not published yet."
-            {
-              echo "### Skipped $IMAGE_REF"
-              echo ""
-              echo "The tag is not published yet. The scheduled scan will cover it after the next publish."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            printf '%s\n' "$error" >&2
-            echo "::error::Could not inspect $IMAGE_REF: refusing to skip the security scan." >&2
-            exit 1
-          fi
+        run: sh scripts/checks/dependency-security-preflight.sh
       - uses: ./.github/actions/setup-trivy
       - name: Scan published image
         if: steps.presence.outputs.present == 'true'

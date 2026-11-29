@@ -93,7 +93,7 @@ The live preview proof passed on 2026-11-29. The rebuilt images ran:
 - Access log: the six redaction classes, `token=REDACTED`, and the synthetic canaries passed.
 - Evidence: `rust/edge/report/edge-production-proof.json`.
 
-`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --locked` pass for `rust/edge` (102 tests) and `rust/api` (133 tests). `node --check`, the testkit typecheck, `pnpm checks` (172/172 on Linux; the POSIX-shell guard case skips on Windows), `docker compose ... config`, and `caddy validate`/`adapt` pass. `pnpm test:edge-topology --skip-build` and `pnpm test:edge-preview --skip-build` pass unchanged. `git diff --check` is clean.
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --locked` pass for `rust/edge` (102 tests) and `rust/api` (133 tests). `node --check`, the testkit typecheck, `pnpm checks` (173/173 on Linux; the POSIX-shell guard and preflight cases skip on Windows), `docker compose ... config`, and `caddy validate`/`adapt` pass. `pnpm test:edge-topology --skip-build` and `pnpm test:edge-preview --skip-build` pass unchanged. `git diff --check` is clean.
 
 ## Round 2 review fixes
 
@@ -123,3 +123,9 @@ The live preview proof passed on 2026-11-29. The rebuilt images ran:
 - The scheduled scan now checks `docker manifest inspect` for each image/tag before scanning. A missing tag (`no such manifest`, `manifest unknown`, `not found`, or an explicit 404) records a `::warning::` and a job-summary reason, skips the Trivy scan and its artifact upload, and leaves the matrix job green. Any other inspect failure prints the error and fails the job instead of silently skipping the scan.
 - The edge production config check passes the real overlay command through a fake `CADDY_BIN` that records the exact argument vector, and covers the leading-`caddy` legacy shape. The publish-workflow test pins the registry preflight, the scan condition, and the artifact condition.
 - The pinned Caddy image started with the overlay entrypoint and explicit command in a disposable container, and `validate`/`adapt` passed on `Caddyfile.edge` through the same entrypoint.
+
+## Round 6 review fixes
+
+- The scheduled preflight moved to `scripts/checks/dependency-security-preflight.sh` (POSIX sh). It skips only Docker's exact `no such manifest:` prefix, `manifest unknown`, or a structured manifest-endpoint `404 Not Found` response. Auth, permission, TLS/CA, rate-limit, network, proxy HTML `404 page not found`, missing `docker`, and unknown failures print the captured error and fail with `::error::`.
+- `scripts/checks/dependency-security-preflight.test.mjs` runs the real script with a fake `docker` on `PATH` and temporary output/summary files. It covers present, the three missing-manifest forms, auth, TLS, rate limit, proxy 404, unknown, and missing `docker`, and it skips on Windows because it needs `/bin/sh`.
+- The publish-workflow test now pins the workflow's invocation of the extracted script instead of checking inline shell text.
