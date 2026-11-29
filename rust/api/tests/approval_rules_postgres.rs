@@ -434,6 +434,25 @@ async fn both_copies_resolve_and_saves_replace_their_match() {
             },
         )
         .await;
+
+    // Another creator's rule in the same Space, on the same match, must survive both the
+    // replacement above and a remove attempt by the actor. Dropping `createdByUserId` from the
+    // load or the delete would remove it.
+    let other_creator_rule = format!("{}-other-creator-rule", fixture.stamp);
+    fixture
+        .seed_rule(
+            &pool,
+            SeedRule {
+                id: &other_creator_rule,
+                space_id: &fixture.second_space_id,
+                user_id: &fixture.other_user_id,
+                effect: "always_allow",
+                match_kind: "tool",
+                match_value: "BASH",
+                account: false,
+            },
+        )
+        .await;
     store
         .set(set_request(
             &fixture,
@@ -455,6 +474,47 @@ async fn both_copies_resolve_and_saves_replace_their_match() {
     assert_eq!(
         fixture
             .rule_count(&pool, &fixture.other_space_id, &fixture.other_user_id, true)
+            .await,
+        1
+    );
+    assert_eq!(
+        fixture
+            .rule_count(
+                &pool,
+                &fixture.second_space_id,
+                &fixture.other_user_id,
+                false
+            )
+            .await,
+        1,
+        "the save removed another creator's Space rule"
+    );
+
+    // Removing another creator's rule by id is a no-op for the actor's Space copy.
+    store
+        .remove(RemoveRuleRequest {
+            user_id: fixture.user_id.clone(),
+            space_id: fixture.second_space_id.clone(),
+            scope: None,
+            id: other_creator_rule.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .rule_count(
+                &pool,
+                &fixture.second_space_id,
+                &fixture.other_user_id,
+                false
+            )
+            .await,
+        1,
+        "the remove deleted another creator's Space rule"
+    );
+    assert_eq!(
+        fixture
+            .rule_count(&pool, &fixture.second_space_id, &fixture.user_id, false)
             .await,
         1
     );
@@ -496,6 +556,18 @@ async fn both_copies_resolve_and_saves_replace_their_match() {
             .rule_count(&pool, &fixture.second_space_id, &fixture.user_id, false)
             .await,
         0
+    );
+    assert_eq!(
+        fixture
+            .rule_count(
+                &pool,
+                &fixture.second_space_id,
+                &fixture.other_user_id,
+                false
+            )
+            .await,
+        1,
+        "the actor's own removal deleted another creator's Space rule"
     );
     assert_eq!(
         fixture

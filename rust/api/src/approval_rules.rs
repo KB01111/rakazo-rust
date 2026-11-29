@@ -17,10 +17,21 @@
 //! returns the row already there without changing its `createdAt`. `remove` deletes by id and owner
 //! and answers ok even when nothing matched.
 //!
-//! This port keeps the settings rows and the response contract. It does not append the
-//! `security_events` and `audit_events` rows Node's RPC middleware records after a successful
-//! `approvalRules.set` or `.remove`; that middleware is part of the Node API process, not the
-//! repository functions, and is a follow-up for any production cutover.
+//! This port keeps the settings rows and the response contract. Node's `authed` RPC middleware
+//! records the change after a successful `set` or `remove`, outside the settings transaction:
+//!
+//! - `security_events` with `type = "approval.policy.changed"`, the actor's `userId` and `spaceId`,
+//!   the request `ip` and `userAgent`, and metadata `{procedure:"approvalRules.set",effect,
+//!   matchKind}` or `{procedure:"approvalRules.remove",id}`, plus the matching `security.event` log
+//!   line.
+//! - `audit_events` with `action = "approval.policy.changed"`, `actorType` user, `actorId`,
+//!   `actorLabel` (the user's email), `spaceId`, `spaceName`, `organizationId`, a null target,
+//!   `outcome` success, the request `ip` and `userAgent`, and the same metadata.
+//!
+//! This port does not write those rows. The Rust sidecar request carries no client IP or user
+//! agent: `AuthClient`'s header allowlist excludes them by design, so reproducing the audit rows is
+//! a cutover design item (the client address must reach Rust, for example by forwarding the trusted
+//! proxy identity), not a one-line insert. Approval rules stay topology-only until it is ported.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -627,12 +638,13 @@ impl Statements {
         }
     }
 
+    /// Node's `deleteMany({ where: { id: { in: ids } } })`: the ids come from the owner-filtered
+    /// load above, and row-level security narrows the delete to the transaction's tenant.
     fn delete(&self) -> &'static str {
         if self.account {
-            r#"DELETE FROM "user_action_approval_rules" WHERE "id" = ANY($1) AND "userId" = $2"#
+            r#"DELETE FROM "user_action_approval_rules" WHERE "id" = ANY($1)"#
         } else {
-            r#"DELETE FROM "action_approval_rules"
-               WHERE "id" = ANY($1) AND "spaceId" = $2 AND "createdByUserId" = $3"#
+            r#"DELETE FROM "action_approval_rules" WHERE "id" = ANY($1)"#
         }
     }
 
@@ -898,13 +910,10 @@ async fn set_in(
         .map(|row| row.id)
         .collect();
     if !replaced.is_empty() {
-        let mut delete = sqlx::query(statements.delete()).bind(&replaced);
-        if account {
-            delete = delete.bind(&request.user_id);
-        } else {
-            delete = delete.bind(&request.space_id).bind(&request.user_id);
-        }
-        delete.execute(&mut **transaction).await?;
+        sqlx::query(statements.delete())
+            .bind(&replaced)
+            .execute(&mut **transaction)
+            .await?;
     }
 
     let inserted = insert_rule(transaction, &statements, request).await?;

@@ -155,12 +155,49 @@ export async function proveApprovalRules({
   const listThroughNode = (id, scope) => list(api, id, scope);
   const listThroughRust = (id, scope) => list(edge, id, scope);
 
-  // 1. The account copy starts with the two seeded account rows and the legacy category row.
-  const accountStart = await listThroughRust(spaceId, "account");
+  // 1. The account copy starts with the two seeded account rows and the legacy category row. The
+  // edge reply must be Rust's: Rust omits Node's `x-voice-id` expose header.
+  const rustAccountList = await fetch(`${edge}${LIST_PATH}`, {
+    method: "POST",
+    headers: headers(spaceId),
+    body: JSON.stringify({ json: { scope: "account" } }),
+  });
+  const rustAccountText = await rustAccountList.text();
+  const nodeAccountList = await fetch(`${api}${LIST_PATH}`, {
+    method: "POST",
+    headers: headers(spaceId),
+    body: JSON.stringify({ json: { scope: "account" } }),
+  });
+  const nodeAccountText = await nodeAccountList.text();
+  assert(rustAccountList.status === 200, `Rust account list answered ${rustAccountList.status}`);
+  assert(
+    nodeAccountList.status === 200,
+    `direct Node account list answered ${nodeAccountList.status}`,
+  );
+  const rustListExpose = rustAccountList.headers.get("access-control-expose-headers");
+  const nodeListExpose = nodeAccountList.headers.get("access-control-expose-headers");
+  assert(
+    rustListExpose === "x-rakazo-build",
+    `edge list expose header is ${rustListExpose}, not Rust's x-rakazo-build`,
+  );
+  assert(
+    nodeListExpose === "x-rakazo-build,x-voice-id",
+    `direct Node list expose header is ${nodeListExpose}`,
+  );
+  const accountStart = JSON.parse(rustAccountText).json;
   assert(accountStart.length === 3, `Rust account list has ${accountStart.length} rows`);
   assert(
     accountStart.some((rule) => rule.matchKind === "category"),
     "a legacy category rule is missing from the list",
+  );
+  const rustRuleIds = accountStart.map((rule) => rule.id).sort();
+  const nodeRuleIds = JSON.parse(nodeAccountText)
+    .json.map((rule) => rule.id)
+    .sort();
+  assert(
+    rustRuleIds.length === nodeRuleIds.length &&
+      rustRuleIds.every((id, index) => id === nodeRuleIds[index]),
+    "the edge and direct Node account lists name different rules",
   );
 
   // 2. Rust saves an account rule; Node reads it. Node saves another; Rust reads both.
@@ -171,6 +208,10 @@ export async function proveApprovalRules({
   assert(
     rustSet.response.status === 200,
     `Rust set answered ${rustSet.response.status}: ${rustSet.text.slice(0, 300)}`,
+  );
+  assert(
+    rustSet.response.headers.get("access-control-expose-headers") === "x-rakazo-build",
+    `edge set expose header is ${rustSet.response.headers.get("access-control-expose-headers")}`,
   );
   const rustRule = assertRuleBody({ text: rustSet.text, label: "Rust set", assert });
   rememberCookies(rustSet.response);
@@ -187,6 +228,10 @@ export async function proveApprovalRules({
   assert(
     nodeSet.response.status === 200,
     `Node set answered ${nodeSet.response.status}: ${nodeSet.text.slice(0, 300)}`,
+  );
+  assert(
+    nodeSet.response.headers.get("access-control-expose-headers") === "x-rakazo-build,x-voice-id",
+    `direct Node set expose header is ${nodeSet.response.headers.get("access-control-expose-headers")}`,
   );
   const nodeRule = assertRuleBody({ text: nodeSet.text, label: "Node set", assert });
   const rustSeesNode = await listThroughRust(spaceId, "account");
@@ -311,6 +356,11 @@ export async function proveApprovalRules({
     `Rust remove answered ${rustRemove.response.status}: ${rustRemove.text.slice(0, 300)}`,
   );
   assert(rustRemove.text === '{"json":{"ok":true}}', `Rust remove body is ${rustRemove.text}`);
+  const rustRemoveExpose = rustRemove.response.headers.get("access-control-expose-headers");
+  assert(
+    rustRemoveExpose === "x-rakazo-build",
+    `edge remove expose header is ${rustRemoveExpose}, not Rust's x-rakazo-build`,
+  );
   rememberCookies(rustRemove.response);
   const afterRemove = await state();
   assert(
@@ -335,6 +385,11 @@ export async function proveApprovalRules({
   assert(
     nodeRemove.response.status === 200,
     `Node remove answered ${nodeRemove.response.status}: ${nodeRemove.text.slice(0, 300)}`,
+  );
+  const nodeRemoveExpose = nodeRemove.response.headers.get("access-control-expose-headers");
+  assert(
+    nodeRemoveExpose === "x-rakazo-build,x-voice-id",
+    `direct Node remove expose header is ${nodeRemoveExpose}`,
   );
   const missingRemove = await send(edge, REMOVE_PATH, {
     headers: headers(spaceB.id),
@@ -498,6 +553,13 @@ export async function proveApprovalRules({
     );
   }
 
+  // Ownership is proven by the expose header Rust and Node differ on, not by the report itself.
+  const listWentToRust =
+    rustListExpose === "x-rakazo-build" && nodeListExpose === "x-rakazo-build,x-voice-id";
+  const removeWentToRust =
+    rustRemoveExpose === "x-rakazo-build" && nodeRemoveExpose === "x-rakazo-build,x-voice-id";
+  const routedToRust = listWentToRust && removeWentToRust;
+
   return {
     accountRules: accountStart.length,
     rustSet: 200,
@@ -522,7 +584,13 @@ export async function proveApprovalRules({
     anonymous: 401,
     untrustedOrigin: 403,
     fallbacksStayedOnNode: fallbacks.map(([method, path]) => `${method} ${path}`),
-    routedToRust: true,
+    listExposeHeader: rustListExpose,
+    removeExposeHeader: rustRemoveExpose,
+    directNodeListExposeHeader: nodeListExpose,
+    directNodeRemoveExposeHeader: nodeRemoveExpose,
+    routedToRust,
+    routedToRustBy:
+      "list and remove through the edge expose x-rakazo-build; direct Node exposes x-rakazo-build,x-voice-id",
   };
 }
 

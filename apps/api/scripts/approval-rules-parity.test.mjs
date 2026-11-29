@@ -804,18 +804,49 @@ const CASES = [
     generated: true,
   },
   {
-    name: "set-keeps-another-spaces-match",
+    name: "set-keeps-another-creators-space-match",
     route: SET_ROUTE,
-    seed: (prisma, ids) =>
-      seedRule(prisma, ids, {
-        id: ids.ruleTwo,
+    seed: async (prisma, ids) => {
+      // The override makes the omitted scope the Space's copy.
+      await enableConfirmationsCopy(prisma, ids);
+      await seedRule(prisma, ids, {
+        id: ids.ruleOne,
         account: false,
-        spaceId: ids.spaceB,
         effect: "always_allow",
         matchValue: "Bash",
-      }),
+      });
+      // Another creator's rule on the same match in the same Space must survive.
+      await seedRule(prisma, ids, {
+        id: ids.ruleOther,
+        account: false,
+        user: ids.other,
+        effect: "require_approval",
+        matchValue: "BASH",
+      });
+    },
     input: () => ({ effect: "deny", matchKind: "tool", matchValue: "Bash" }),
     generated: true,
+    expected: (after, ids, side) => {
+      const other = after.space.find((row) => row.id === ids.ruleOther);
+      assert.ok(other, `${side}: the other creator's Space rule was removed by the save`);
+      assert.equal(
+        other.createdByUserId,
+        ids.other.id,
+        `${side}: the other creator's owner changed`,
+      );
+      assert.equal(other.effect, "require_approval", `${side}: the other creator's effect changed`);
+      assert.ok(
+        !after.space.some((row) => row.id === ids.ruleOne),
+        `${side}: the actor's own rule was not replaced`,
+      );
+      assert.equal(
+        after.space.filter(
+          (row) => row.spaceId === ids.spaceA && row.createdByUserId === ids.owner.id,
+        ).length,
+        1,
+        `${side}: the actor has more than one rule for the match`,
+      );
+    },
   },
   {
     name: "set-missing-membership",
@@ -835,8 +866,25 @@ const CASES = [
     seed: async (prisma, ids) => {
       await enableConfirmationsCopy(prisma, ids);
       await seedRule(prisma, ids, { id: ids.ruleOne, account: false });
+      // Another creator's rule in the same Space must survive the actor's own removal.
+      await seedRule(prisma, ids, {
+        id: ids.ruleOther,
+        account: false,
+        user: ids.other,
+        matchValue: "Other",
+      });
     },
     input: (ids) => ({ id: ids.ruleOne }),
+    expected: (after, ids, side) => {
+      assert.ok(
+        !after.space.some((row) => row.id === ids.ruleOne),
+        `${side}: the actor's own Space rule was not removed`,
+      );
+      assert.ok(
+        after.space.some((row) => row.id === ids.ruleOther),
+        `${side}: the other creator's Space rule was removed with the actor's`,
+      );
+    },
   },
   {
     name: "remove-missing",
@@ -864,14 +912,28 @@ const CASES = [
   {
     name: "remove-other-creators-space-rule",
     route: REMOVE_ROUTE,
-    seed: (prisma, ids) =>
-      seedRule(prisma, ids, {
+    seed: async (prisma, ids) => {
+      await enableConfirmationsCopy(prisma, ids);
+      await seedRule(prisma, ids, { id: ids.ruleOne, account: false, matchValue: "Own" });
+      await seedRule(prisma, ids, {
         id: ids.ruleOther,
         account: false,
         user: ids.other,
         matchValue: "Other",
-      }),
-    input: (ids) => ({ id: ids.ruleOther }),
+      });
+    },
+    // The id belongs to another creator in the Space, so the delete must match nothing.
+    input: (ids) => ({ scope: "space", id: ids.ruleOther }),
+    expected: (after, ids, side) => {
+      assert.ok(
+        after.space.some((row) => row.id === ids.ruleOther),
+        `${side}: another creator's Space rule was removed by the actor`,
+      );
+      assert.ok(
+        after.space.some((row) => row.id === ids.ruleOne),
+        `${side}: the actor's own Space rule was removed by another id`,
+      );
+    },
   },
 ];
 
@@ -981,6 +1043,11 @@ test("approvalRules matches Node byte for byte and row for row", {
           `${testCase.name}: order`,
         );
       }
+    }
+
+    if (testCase.expected) {
+      testCase.expected(nodeAfter, ids, "Node");
+      testCase.expected(rustAfter, ids, "Rust");
     }
 
     if (node.status !== 200) {

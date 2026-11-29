@@ -6,7 +6,7 @@ Port `approvalRules.list`, `.set`, and `.remove` to Rust with Node's exact setti
 
 ## Status
 
-Implemented 2026-11-29 in `rust/api/src/approval_rules.rs`, with the shared `rust/api/src/js.rs` and `rust/api/src/ids.rs` helpers extracted from `bot_sections`. Node parity is byte- and row-for-row on PostgreSQL 18 for 27 cases plus validation, the settings-lock 500, both outage paths, tenant isolation, and the per-match lock. The three edge routes are exact raw POSTs in the disposable topology only.
+Implemented 2026-11-29 in `rust/api/src/approval_rules.rs`, with the shared `rust/api/src/js.rs` and `rust/api/src/ids.rs` helpers extracted from `bot_sections`. Node parity is byte- and row-for-row on PostgreSQL 18 for 23 fresh-state cases plus 4 content-type probes, then validation, the settings-lock 500, both outage paths, tenant isolation, and the per-match lock. The three edge routes are exact raw POSTs in the disposable topology only.
 
 ## Contract
 
@@ -32,15 +32,20 @@ Implemented 2026-11-29 in `rust/api/src/approval_rules.rs`, with the shared `rus
   1. `lockSpaceSettings`: `SELECT 1 FROM space_members WHERE spaceId=$1 AND userId=$2 FOR UPDATE`; no row is Node's generic error (500).
   2. Resolve the copy after the lock.
   3. Take the per-match advisory lock `approval-rule:{owner}:{matchKind}:{lowercased matchValue}`, where owner is `account:{userId}` or `{spaceId}:{userId}`, using the same `hashtextextended`.
-  4. Load rows for that owner and `matchKind` selecting id/effect/matchValue. Delete rows whose `lowercased matchValue` equals the new lowercased value and whose effect or exact spelling differs. This keeps one rule per case-insensitive match.
+  4. Load rows for that owner and `matchKind` selecting id/effect/matchValue. Delete rows whose `lowercased matchValue` equals the new lowercased value and whose effect or exact spelling differs. This keeps one rule per case-insensitive match. The delete is Node's `deleteMany({ where: { id: { in: ids } } })`: its ids come only from that owner-filtered load and RLS narrows it to the tenant; `remove` keeps its explicit owner filter.
   5. Insert the exact rule, or return the existing exact row without changing `createdAt`. Match Node's `upsert(update: {})` result.
   6. Return the DTO.
 - `remove` in one transaction: lock the settings row; resolve the copy; delete by `id` plus the owner columns; return ok even when nothing matched.
 - Match JS `toLowerCase`/`trim` for the normal ASCII tool/connector/site values the product uses. `rust/api/src/js.rs` uses JS's exact trim set; Rust's `str::to_lowercase` also applies the Final_Sigma rule, so the only remaining difference is the Unicode table version (Node 24.15 uses Unicode 17, Rust 1.100 uses Unicode 18) for letters assigned in between. No product match value contains one.
 
-## Known difference
+## Known difference: audit rows
 
-Node's RPC middleware appends a `security_events` row and an `audit_events` row after a successful `approvalRules.set` or `.remove`. That middleware lives in the Node API process, not the repository functions; this port keeps the settings rows and the response contract and does not write those audit rows. Implement them before any production cutover of these routes.
+Node's `authed` RPC middleware records the change after a successful `set` or `remove`, outside the settings transaction. It appends:
+
+- a `security_events` row with `type: "approval.policy.changed"`, the actor's `userId` and `spaceId`, the request `ip` and `userAgent`, and metadata `{procedure:"approvalRules.set",effect,matchKind}` or `{procedure:"approvalRules.remove",id}`, plus the matching `security.event` log line.
+- an `audit_events` row with `action: "approval.policy.changed"`, `actorType` user, `actorId`, `actorLabel` (the user's email), `spaceId`, `spaceName`, `organizationId`, a null target, `outcome: "success"`, the request `ip` and `userAgent`, and the same metadata.
+
+This port keeps the settings rows and the response contract and does not write those rows. The Rust sidecar request carries no client IP or user agent: `AuthClient`'s header allowlist excludes them by design, so reproducing the audit rows is a cutover design item (the client address must reach Rust, for example by forwarding the trusted proxy identity), not a one-line insert. Approval rules stay topology-only until it is ported.
 
 ## Refusals
 
@@ -57,13 +62,13 @@ Exact status/body for:
 
 ### Real PostgreSQL
 
-- `rust/api/tests/approval_rules_postgres.rs` (4 cases): both copies resolve through the explicit scope and the override; replacement by effect and spelling; exact re-save keeps the id and timestamp; a missing membership is the generic error; a reused pool connection keeps no `app.*` setting; `set` waits on the membership row lock; two different-effect saves serialize on the per-match lock and leave one rule.
-- `apps/api/scripts/approval-rules-parity.test.mjs`: 27 cases on two fresh identical Node/Rust states, comparing the raw response after replacing only generated ids and runtime timestamps, plus every `user_action_approval_rules` and `action_approval_rules` row. Covers account and Space copies, explicit and implicit scope, order, trim, case-insensitive replacement, exact re-save, another user's and Space's matches staying, legacy category, missing membership 500, missing remove ok, wrong-copy remove, and another creator's Space rule. Also compares validation, content-type variants, both outage paths, tenant RLS isolation, and proves both implementations wait on the same advisory lock.
+- `rust/api/tests/approval_rules_postgres.rs` (4 cases): both copies resolve through the explicit scope and the override; replacement by effect and spelling; exact re-save keeps the id and timestamp; another creator's rule in the same Space survives a save and a remove; a missing membership is the generic error; a reused pool connection keeps no `app.*` setting; `set` waits on the membership row lock; two different-effect saves serialize on the per-match lock and leave one rule.
+- `apps/api/scripts/approval-rules-parity.test.mjs`: 23 fresh-state cases plus 4 content-type probes on two fresh identical Node/Rust states, comparing the raw response after replacing only generated ids and runtime timestamps, plus every `user_action_approval_rules` and `action_approval_rules` row. Covers account and Space copies, explicit and implicit scope, order, trim, case-insensitive replacement, exact re-save, another user's account match staying, another creator's same-Space rule staying through a save and a remove, legacy category, missing membership 500, missing remove ok, wrong-copy remove, and the four content-type probes. Also compares validation, both outage paths, tenant RLS isolation, and proves both implementations wait on the same advisory lock.
 
 ### Topology
 
 - `infra/compose/edge-topology.toml` adds only the three exact POST routes.
-- `scripts/edge/topology-approval-rules.mjs`: account and Space copies with the override row; Rust set then Node list, Node set then Rust list; replacement and exact re-save; both removals and a missing remove; validation bytes; a missing membership 500 proven by holding a membership delete open until both settings locks wait; 401/403; fallbacks (GET, OPTIONS, PUT, trailing slash, query, mixed case, encoded) with Node's `x-voice-id`. Public-safe report only.
+- `scripts/edge/topology-approval-rules.mjs`: account and Space copies with the override row; Rust set then Node list, Node set then Rust list; replacement and exact re-save; both removals and a missing remove; validation bytes; a missing membership 500 proven by holding a membership delete open until both settings locks wait; 401/403; a list 200 and a remove 200 through the edge proven Rust by the `x-rakazo-build` expose header against direct Node's `x-rakazo-build,x-voice-id`; fallbacks (GET, OPTIONS, PUT, trailing slash, query, mixed case, encoded) with Node's `x-voice-id`. Public-safe report only.
 - Both `rust-api-postgres` workflow copies run the parity script and `approval_rules_postgres`.
 
 ## Verification

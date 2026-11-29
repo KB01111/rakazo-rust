@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:5307",
+  "origin": "http://127.0.0.1:2492",
   "steps": {
     "health": {
       "edgeHealth": 200,
@@ -278,7 +278,12 @@
         "POST /RPC/approvalRules/remove",
         "POST /rpc/approvalRule%73/remove"
       ],
-      "routedToRust": true
+      "listExposeHeader": "x-rakazo-build",
+      "removeExposeHeader": "x-rakazo-build",
+      "directNodeListExposeHeader": "x-rakazo-build,x-voice-id",
+      "directNodeRemoveExposeHeader": "x-rakazo-build,x-voice-id",
+      "routedToRust": true,
+      "routedToRustBy": "list and remove through the edge expose x-rakazo-build; direct Node exposes x-rakazo-build,x-voice-id"
     },
     "stream": {
       "firstFrameMs": 0,
@@ -298,7 +303,7 @@
       "afterAbort": 200
     },
     "export": {
-      "bytes": 3222,
+      "bytes": 3221,
       "entries": 6,
       "type": "application/zip",
       "disposition": "attachment; filename=\"rakazo-export-2026-11-29.zip\""
