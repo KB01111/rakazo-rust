@@ -189,8 +189,16 @@ describe("server image publish workflow", () => {
     const published = dependencySecurity.jobs["published-images"];
     const presence = published.steps.find((step) => step.id === "presence");
     expect(presence?.run).toContain("docker manifest inspect");
+    expect(presence?.run).toContain("2>&1 >/dev/null");
+    expect(presence?.run).toContain("no such manifest");
+    expect(presence?.run).toContain("manifest unknown");
+    expect(presence?.run).toContain("not found");
+    expect(presence?.run).toContain("404");
     expect(presence?.run).toContain("::warning::");
+    expect(presence?.run).toContain("::error::");
+    expect(presence?.run).toContain("exit 1");
     expect(presence?.run).toContain("GITHUB_STEP_SUMMARY");
+    expect(presence?.run).not.toContain(">/dev/null 2>&1");
     const scan = published.steps.find((step) => step.name === "Scan published image");
     expect(scan?.if).toBe("steps.presence.outputs.present == 'true'");
     expect(scan?.env?.IMAGE_REF).toBe(

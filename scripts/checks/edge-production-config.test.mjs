@@ -179,12 +179,14 @@ test("the edge Caddy entrypoint refuses a custom base Caddyfile without an edge 
   const caddyArgs = ["run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"];
   const temp = mkdtempSync(path.join(tmpdir(), "rakazo-edge-caddy-"));
   const fakeCaddy = path.join(temp, "caddy");
+  const config = path.join(temp, "Caddyfile");
   writeFileSync(fakeCaddy, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+  writeFileSync(config, "");
   chmodSync(fakeCaddy, 0o755);
   const run = (env, args = caddyArgs) =>
     spawnSync("sh", [script, ...args], {
       encoding: "utf8",
-      env: { ...process.env, CADDY_BIN: fakeCaddy, ...env },
+      env: { ...process.env, CADDY_BIN: fakeCaddy, CADDY_CONFIG: config, ...env },
     });
   const assertCaddyArgs = (result) => {
     assert.equal(result.status, 0, result.stderr);
@@ -199,6 +201,14 @@ test("the edge Caddy entrypoint refuses a custom base Caddyfile without an edge 
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /EDGE_CADDYFILE_PATH/);
     assert.equal(refused.stdout, "");
+    const missing = run({ CADDY_CONFIG: path.join(temp, "missing"), CADDYFILE_PATH: "" });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /is missing/);
+    assert.equal(missing.stdout, "");
+    const directory = run({ CADDY_CONFIG: temp, CADDYFILE_PATH: "" });
+    assert.equal(directory.status, 1);
+    assert.match(directory.stderr, /is a directory, not a Caddyfile/);
+    assert.equal(directory.stdout, "");
     for (const env of [
       { CADDYFILE_PATH: "", EDGE_CADDYFILE_PATH: "" },
       { CADDYFILE_PATH: "./Caddyfile.prod", EDGE_CADDYFILE_PATH: "./Caddyfile.prod.edge" },

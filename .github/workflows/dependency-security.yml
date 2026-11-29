@@ -127,9 +127,13 @@ jobs:
         env:
           IMAGE_REF: ghcr.io/kb01111/rakazo/${{ matrix.image }}:${{ matrix.tag }}
         run: |
-          if docker manifest inspect "$IMAGE_REF" >/dev/null 2>&1; then
+          set +e
+          error=$(docker manifest inspect "$IMAGE_REF" 2>&1 >/dev/null)
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
-          else
+          elif printf '%s' "$error" | grep -Eiq 'no such manifest|manifest unknown|not found|404'; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Skipping $IMAGE_REF: the tag is not published yet."
             {
@@ -137,6 +141,10 @@ jobs:
               echo ""
               echo "The tag is not published yet. The scheduled scan will cover it after the next publish."
             } >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '%s\n' "$error" >&2
+            echo "::error::Could not inspect $IMAGE_REF: refusing to skip the security scan." >&2
+            exit 1
           fi
       - uses: ./.github/actions/setup-trivy
       - name: Scan published image

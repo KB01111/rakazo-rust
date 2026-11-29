@@ -16,6 +16,20 @@ if [ -n "${CADDYFILE_PATH:-}" ] && [ -z "${EDGE_CADDYFILE_PATH:-}" ]; then
   exit 1
 fi
 
+# A missing bind source or a directory mount would otherwise reach Caddy as a confusing parse
+# error. CADDY_CONFIG exists for the repository check; production uses the mounted path.
+caddyfile="${CADDY_CONFIG:-/etc/caddy/Caddyfile}"
+if [ ! -f "$caddyfile" ]; then
+  if [ -d "$caddyfile" ]; then
+    reason="is a directory, not a Caddyfile"
+  else
+    reason="is missing"
+  fi
+  printf 'Refusing to start: %s %s.\nCheck that EDGE_CADDYFILE_PATH (or the default Caddyfile.edge) is a file and the bind mount succeeded.\n' \
+    "$caddyfile" "$reason" >&2
+  exit 1
+fi
+
 # The pinned image's CMD starts with `caddy`. Accept that legacy shape too, so the guard works
 # whether the caller supplies Caddy's own arguments or the image's original command.
 if [ "${1:-}" = "caddy" ]; then
