@@ -1016,11 +1016,11 @@ async fn only_the_auth_token_keeps_bot_sections_off_but_other_auth_routes_on() {
     let app = rakazo_api_health::router_with_routes(
         health,
         claims,
-        Some(presets),
-        Some(availability),
-        None,
-        None,
-        None,
+        rakazo_api_health::AuthenticatedRoutes {
+            presets: Some(presets),
+            availability: Some(availability),
+            ..Default::default()
+        },
     );
     let server = TestServer::start(app).await;
 
@@ -1055,7 +1055,7 @@ async fn router_without_a_sidecar_token_does_not_mount_the_routes() {
         Arc::new(Degraded::new(&Url::parse("http://127.0.0.1:1").unwrap()).unwrap()),
     );
     let claims = ClaimsState::new(Claims::new(|| async { Ok(Vec::new()) }));
-    let app = rakazo_api_health::router_with_routes(health, claims, None, None, None, None, None);
+    let app = rakazo_api_health::router_with_routes(health, claims, Default::default());
     let server = TestServer::start(app).await;
     for path in [
         BOT_SECTIONS_LIST_PATH,

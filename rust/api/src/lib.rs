@@ -9,6 +9,7 @@
     )
 )]
 
+pub mod approval_rules;
 pub mod auth;
 pub mod availability;
 pub mod availability_choose;
@@ -20,11 +21,17 @@ pub mod config;
 pub mod db;
 pub mod degraded;
 pub mod health;
+pub mod ids;
+pub mod js;
 pub mod presets;
 pub mod rls;
 pub mod roster;
 pub mod rpc;
 
+pub use approval_rules::{
+    ApprovalRule, ApprovalRuleStore, ApprovalRulesState, RemoveRuleRequest, RuleError,
+    SetRuleRequest, SettingsScope,
+};
 pub use auth::{AuthClient, SessionOutcome, SidecarReply};
 pub use availability::{
     AccountItem, AvailabilityKind, AvailabilityState, OwnedItem, OwnedItems, SpaceAvailability,
@@ -46,9 +53,21 @@ pub use health::HealthState;
 pub use presets::PresetsState;
 pub use roster::RosterSignal;
 
+/// The authenticated route states a deployment enabled. A route family mounts only when its state
+/// is present, so a self-host without a token leaves all of them off.
+#[derive(Default)]
+pub struct AuthenticatedRoutes {
+    pub presets: Option<PresetsState>,
+    pub availability: Option<AvailabilityState>,
+    pub availability_set: Option<AvailabilitySetState>,
+    pub availability_choose: Option<AvailabilityChooseState>,
+    pub bot_sections: Option<BotSectionsState>,
+    pub approval_rules: Option<ApprovalRulesState>,
+}
+
 /// The complete service: health, readiness, and the public integration-claims route.
 pub fn router(health_state: HealthState, claims_state: ClaimsState) -> axum::Router {
-    router_with_routes(health_state, claims_state, None, None, None, None, None)
+    router_with_routes(health_state, claims_state, AuthenticatedRoutes::default())
 }
 
 /// The same service, plus the authenticated routes when an operator configured the auth sidecar
@@ -56,27 +75,26 @@ pub fn router(health_state: HealthState, claims_state: ClaimsState) -> axum::Rou
 pub fn router_with_routes(
     health_state: HealthState,
     claims_state: ClaimsState,
-    presets_state: Option<PresetsState>,
-    availability_state: Option<AvailabilityState>,
-    availability_set_state: Option<AvailabilitySetState>,
-    availability_choose_state: Option<AvailabilityChooseState>,
-    bot_sections_state: Option<BotSectionsState>,
+    routes: AuthenticatedRoutes,
 ) -> axum::Router {
     let mut router = health::router(health_state).merge(claims::router(claims_state));
-    if let Some(state) = presets_state {
+    if let Some(state) = routes.presets {
         router = router.merge(presets::router(state));
     }
-    if let Some(state) = availability_state {
+    if let Some(state) = routes.availability {
         router = router.merge(availability::router(state));
     }
-    if let Some(state) = availability_set_state {
+    if let Some(state) = routes.availability_set {
         router = router.merge(availability_set::router(state));
     }
-    if let Some(state) = availability_choose_state {
+    if let Some(state) = routes.availability_choose {
         router = router.merge(availability_choose::router(state));
     }
-    if let Some(state) = bot_sections_state {
+    if let Some(state) = routes.bot_sections {
         router = router.merge(bot_sections::router(state));
+    }
+    if let Some(state) = routes.approval_rules {
+        router = router.merge(approval_rules::router(state));
     }
     router
 }

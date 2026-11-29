@@ -16,6 +16,7 @@ import {
   pumpSse,
   zipEntryCount,
 } from "./edge-proof-helpers.mjs";
+import { proveApprovalRules } from "./topology-approval-rules.mjs";
 import { proveAvailabilityItems, proveAvailabilitySet } from "./topology-availability.mjs";
 import { proveAvailabilityChoose } from "./topology-choose.mjs";
 import { cookieNames, proveSourcePresets } from "./topology-presets.mjs";
@@ -458,6 +459,24 @@ async function main() {
     userId: me.userId,
     spaceId: me.spaceId,
     databaseUrl: process.env.DATABASE_URL,
+  });
+
+  // 2f. The three approval-rule routes are Rust. The account and Space copies, the
+  // `confirmations` override, explicit and implicit scope, replacement and an exact re-save all
+  // round-trip between Rust and Node; a validation refusal and a missing membership match Node's
+  // bytes, and every other form stays on Node.
+  mark("approvalRules");
+  report.steps.approvalRules = await proveApprovalRules({
+    api: API,
+    edge: EDGE,
+    origin: ORIGIN,
+    cookieHeader,
+    assert,
+    rememberCookies,
+    userId: me.userId,
+    spaceId: me.spaceId,
+    databaseUrl: process.env.DATABASE_URL,
+    rpc,
   });
 
   // 3. SSE: first frame quickly, then live preference signals.

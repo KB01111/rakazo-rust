@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:1295",
+  "origin": "http://127.0.0.1:5307",
   "steps": {
     "health": {
       "edgeHealth": 200,
@@ -232,6 +232,54 @@
       },
       "routedToRust": true
     },
+    "approvalRules": {
+      "accountRules": 3,
+      "rustSet": 200,
+      "nodeReadsRustSet": true,
+      "nodeSet": 200,
+      "rustReadsNodeSet": true,
+      "replacement": "require_approval",
+      "replacementSpelling": "topology git",
+      "oneRulePerMatch": true,
+      "exactResaveKeepsCreatedAt": true,
+      "spaceCopy": true,
+      "explicitAndImplicitScope": true,
+      "rustRemove": 200,
+      "nodeReadsRustRemove": true,
+      "nodeRemove": 200,
+      "rustReadsNodeRemove": true,
+      "missingRemoveOk": true,
+      "validation": 400,
+      "validationBodyByteEqual": true,
+      "missingMembership": 500,
+      "missingMembershipBodyByteEqual": true,
+      "anonymous": 401,
+      "untrustedOrigin": 403,
+      "fallbacksStayedOnNode": [
+        "GET /rpc/approvalRules/list",
+        "OPTIONS /rpc/approvalRules/list",
+        "PUT /rpc/approvalRules/list",
+        "POST /rpc/approvalRules/list/",
+        "POST /rpc/approvalRules/list?x=1",
+        "POST /RPC/approvalRules/list",
+        "POST /rpc/approvalRule%73/list",
+        "GET /rpc/approvalRules/set",
+        "OPTIONS /rpc/approvalRules/set",
+        "PUT /rpc/approvalRules/set",
+        "POST /rpc/approvalRules/set/",
+        "POST /rpc/approvalRules/set?x=1",
+        "POST /RPC/approvalRules/set",
+        "POST /rpc/approvalRule%73/set",
+        "GET /rpc/approvalRules/remove",
+        "OPTIONS /rpc/approvalRules/remove",
+        "PUT /rpc/approvalRules/remove",
+        "POST /rpc/approvalRules/remove/",
+        "POST /rpc/approvalRules/remove?x=1",
+        "POST /RPC/approvalRules/remove",
+        "POST /rpc/approvalRule%73/remove"
+      ],
+      "routedToRust": true
+    },
     "stream": {
       "firstFrameMs": 0,
       "initialTypes": [
@@ -250,8 +298,8 @@
       "afterAbort": 200
     },
     "export": {
-      "bytes": 2389,
-      "entries": 4,
+      "bytes": 3222,
+      "entries": 6,
       "type": "application/zip",
       "disposition": "attachment; filename=\"rakazo-export-2026-11-29.zip\""
     },

@@ -67,6 +67,19 @@ pub fn database_unavailable_response() -> Response {
     response
 }
 
+/// The 400 oRPC writes for a body it cannot parse.
+pub fn malformed_response() -> Response {
+    json_response(StatusCode::BAD_REQUEST, MALFORMED_BODY.as_bytes())
+}
+
+/// The sanitized 500 oRPC writes for an unexpected handler failure.
+pub fn internal_error_response() -> Response {
+    json_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        INTERNAL_SERVER_ERROR_BODY.as_bytes(),
+    )
+}
+
 /// Node's answer for every sidecar outcome except a verified actor.
 pub fn refusal(outcome: &SessionOutcome, reply: &SidecarReply) -> Response {
     match outcome {

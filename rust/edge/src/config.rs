@@ -4,7 +4,8 @@
 //! routes only for exact raw targets: `GET`/`HEAD` `/health`, `/ready`, and
 //! `/api/v1/integration-claims`, plus the authenticated `POST /rpc/capabilities/sourcePresets`,
 //! `POST /rpc/availability/items`, `POST /rpc/availability/set`,
-//! `POST /rpc/availability/chooseForSpace`, and the four `POST /rpc/botSections/*` routes.
+//! `POST /rpc/availability/chooseForSpace`, the four `POST /rpc/botSections/*` routes, and the
+//! three `POST /rpc/approvalRules/*` routes.
 //! `shadow` and `canary` still parse but refuse to start, so a later switch remains a
 //! configuration change.
 
@@ -41,8 +42,13 @@ pub const BOT_SECTIONS_CREATE_PATH: &str = "/rpc/botSections/create";
 pub const BOT_SECTIONS_UPDATE_PATH: &str = "/rpc/botSections/update";
 pub const BOT_SECTIONS_REMOVE_PATH: &str = "/rpc/botSections/remove";
 
+/// The authenticated approval-rule routes the Rust service owns exactly.
+pub const APPROVAL_RULES_LIST_PATH: &str = "/rpc/approvalRules/list";
+pub const APPROVAL_RULES_SET_PATH: &str = "/rpc/approvalRules/set";
+pub const APPROVAL_RULES_REMOVE_PATH: &str = "/rpc/approvalRules/remove";
+
 /// The only paths an `on` route may select.
-const ON_PATHS: [&str; 11] = [
+const ON_PATHS: [&str; 14] = [
     "/health",
     "/ready",
     INTEGRATION_CLAIMS_PATH,
@@ -54,6 +60,9 @@ const ON_PATHS: [&str; 11] = [
     BOT_SECTIONS_CREATE_PATH,
     BOT_SECTIONS_UPDATE_PATH,
     BOT_SECTIONS_REMOVE_PATH,
+    APPROVAL_RULES_LIST_PATH,
+    APPROVAL_RULES_SET_PATH,
+    APPROVAL_RULES_REMOVE_PATH,
 ];
 
 pub const LISTEN_ENV: &str = "RAKAZO_EDGE_LISTEN";
@@ -356,7 +365,10 @@ fn validate_on_route(
                 | BOT_SECTIONS_LIST_PATH
                 | BOT_SECTIONS_CREATE_PATH
                 | BOT_SECTIONS_UPDATE_PATH
-                | BOT_SECTIONS_REMOVE_PATH,
+                | BOT_SECTIONS_REMOVE_PATH
+                | APPROVAL_RULES_LIST_PATH
+                | APPROVAL_RULES_SET_PATH
+                | APPROVAL_RULES_REMOVE_PATH,
             ) => Some("the authenticated RPC routes are owned only for POST"),
             (
                 Some("POST"),
@@ -367,14 +379,17 @@ fn validate_on_route(
                 | BOT_SECTIONS_LIST_PATH
                 | BOT_SECTIONS_CREATE_PATH
                 | BOT_SECTIONS_UPDATE_PATH
-                | BOT_SECTIONS_REMOVE_PATH,
+                | BOT_SECTIONS_REMOVE_PATH
+                | APPROVAL_RULES_LIST_PATH
+                | APPROVAL_RULES_SET_PATH
+                | APPROVAL_RULES_REMOVE_PATH,
             ) => None,
             (Some("GET" | "HEAD"), path) if ON_PATHS.contains(&path) => None,
             (Some("POST"), _) => Some(
-                "POST is owned only for /rpc/capabilities/sourcePresets, /rpc/availability/items, /rpc/availability/set, /rpc/availability/chooseForSpace, /rpc/botSections/list, /rpc/botSections/create, /rpc/botSections/update and /rpc/botSections/remove",
+                "POST is owned only for /rpc/capabilities/sourcePresets, /rpc/availability/items, /rpc/availability/set, /rpc/availability/chooseForSpace, the four /rpc/botSections/* routes and the three /rpc/approvalRules/* routes",
             ),
             (Some("GET" | "HEAD"), _) => Some(
-                "on is limited to the exact paths /health, /ready, /api/v1/integration-claims, POST /rpc/capabilities/sourcePresets, POST /rpc/availability/items, POST /rpc/availability/set, POST /rpc/availability/chooseForSpace and the four POST /rpc/botSections/* routes",
+                "on is limited to the exact paths /health, /ready, /api/v1/integration-claims, POST /rpc/capabilities/sourcePresets, POST /rpc/availability/items, POST /rpc/availability/set, POST /rpc/availability/chooseForSpace, the four POST /rpc/botSections/* routes and the three POST /rpc/approvalRules/* routes",
             ),
             (Some(_), _) => Some("on accepts only GET, HEAD, and the exact authenticated POSTs"),
             (None, _) => Some("on requires an explicit method"),
@@ -1053,6 +1068,58 @@ health = "http://api-health:3110"
     }
 
     #[test]
+    fn approval_rules_accept_only_the_exact_post_targets() {
+        for path in [
+            "/rpc/approvalRules/list",
+            "/rpc/approvalRules/set",
+            "/rpc/approvalRules/remove",
+        ] {
+            let routes = parse_with_health(&format!(
+                "\"POST {path}\" = {{ mode = \"on\", upstream = \"health\" }}\n"
+            ))
+            .unwrap();
+            assert_eq!(routes.entries().len(), 1, "{path}");
+            assert_eq!(
+                routes.upstream("POST", path).unwrap().authority(),
+                "api-health:3110",
+                "{path}"
+            );
+            for (method, other) in [
+                ("GET", path.to_string()),
+                ("HEAD", path.to_string()),
+                ("OPTIONS", path.to_string()),
+                ("PUT", path.to_string()),
+                ("PATCH", path.to_string()),
+                ("DELETE", path.to_string()),
+                ("POST", format!("{path}/")),
+                ("POST", format!("{path}?")),
+                ("POST", format!("{path}?x=1")),
+                ("POST", path.replace("/rpc/", "/RPC/")),
+                ("POST", path.replace("approvalRules", "APPROVALRULES")),
+                (
+                    "POST",
+                    path.replacen("/rpc/approvalRules/", "/rpc/approvalRules%2F", 1),
+                ),
+                ("POST", path.replace("approvalRules", "approval%52ules")),
+                ("POST", format!("{path}/extra")),
+                ("POST", format!("/{path}")),
+                (
+                    "POST",
+                    format!(
+                        "/rpc/approvalRules/../approvalRules/{}",
+                        &path["/rpc/approvalRules/".len()..]
+                    ),
+                ),
+            ] {
+                assert!(
+                    routes.upstream(method, &other).is_none(),
+                    "{method} {other} must stay on Node"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn integration_claims_matches_only_the_exact_raw_target() {
         let routes = parse_with_health(
             r#"
@@ -1235,6 +1302,17 @@ head = "http://api-head:3111"
             "POST /rpc/botSections/",
             "POST /rpc/botSections/list/add",
             "/rpc/botSections/list",
+            "GET /rpc/approvalRules/list",
+            "HEAD /rpc/approvalRules/list",
+            "OPTIONS /rpc/approvalRules/list",
+            "PUT /rpc/approvalRules/set",
+            "POST /rpc/approvalRules/remove/",
+            "POST /RPC/approvalRules/list",
+            "POST /rpc/approvalRules%2Flist",
+            "POST /rpc/approvalRules/*",
+            "POST /rpc/approvalRules/listX",
+            "POST /rpc/approvalRules/",
+            "/rpc/approvalRules/list",
         ] {
             let text = format!(
                 "[upstreams]\nhealth = \"http://api-health:3110\"\n[routes]\n\"{key}\" = {{ mode = \"on\", upstream = \"health\" }}\n"

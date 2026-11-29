@@ -19,3 +19,6 @@ health = "http://api-health:3110"
 "POST /rpc/botSections/create" = { mode = "on", upstream = "health" }
 "POST /rpc/botSections/update" = { mode = "on", upstream = "health" }
 "POST /rpc/botSections/remove" = { mode = "on", upstream = "health" }
+"POST /rpc/approvalRules/list" = { mode = "on", upstream = "health" }
+"POST /rpc/approvalRules/set" = { mode = "on", upstream = "health" }
+"POST /rpc/approvalRules/remove" = { mode = "on", upstream = "health" }

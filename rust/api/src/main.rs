@@ -16,6 +16,9 @@ use std::io::{self, ErrorKind, Write as _};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use rakazo_api_health::approval_rules::{
+    ApprovalRuleStore, ApprovalRulesState, routes_configured as approval_rules_configured,
+};
 use rakazo_api_health::auth::AuthClient;
 use rakazo_api_health::availability::{AvailabilityState, OwnedItems};
 use rakazo_api_health::availability_choose::{AvailabilityChooseState, ChoicePlacement};
@@ -81,6 +84,7 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
     let availability_set = availability_set_state(&config, &database)?;
     let availability_choose = availability_choose_state(&config, &database)?;
     let bot_sections = bot_sections_state(&config, &database)?;
+    let approval_rules = approval_rules_state(&config, &database)?;
     if check {
         emit_line(&json!({ "event": "check", "ok": true }).to_string());
         return Ok(());
@@ -101,11 +105,14 @@ async fn run(arguments: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>>
         rakazo_api_health::router_with_routes(
             state,
             claims,
-            presets,
-            availability,
-            availability_set,
-            availability_choose,
-            bot_sections,
+            rakazo_api_health::AuthenticatedRoutes {
+                presets,
+                availability,
+                availability_set,
+                availability_choose,
+                bot_sections,
+                approval_rules,
+            },
         ),
     )
     .with_graceful_shutdown(termination)
@@ -185,6 +192,23 @@ fn bot_sections_state(
         sections,
         Some(roster),
     )?))
+}
+
+/// The approval-rule routes mount with the same token and share the pool. Every operation is
+/// tenant-scoped, so they need no bypass key.
+fn approval_rules_state(
+    config: &Config,
+    database: &Database,
+) -> Result<Option<ApprovalRulesState>, Box<dyn std::error::Error>> {
+    if !approval_rules_configured(config) {
+        return Ok(None);
+    }
+    let Some(token) = config.auth_sidecar_token.clone() else {
+        return Ok(None);
+    };
+    let auth = AuthClient::new(config.internal_session_url(), token)?;
+    let rules = ApprovalRuleStore::from_pool(database.pool());
+    Ok(Some(ApprovalRulesState::new(auth, config, rules)?))
 }
 
 fn emit_line(line: &str) {

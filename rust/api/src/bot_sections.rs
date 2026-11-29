@@ -21,9 +21,6 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::extract::{Request, State};
@@ -37,6 +34,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 use crate::auth::{AuthClient, SessionOutcome};
 use crate::config::{Config, ConfigError, WebOrigin};
 use crate::db::is_database_outage;
+use crate::ids::{new_cuid, now_millis};
+use crate::js;
 use crate::roster::RosterSignal;
 use crate::rpc;
 
@@ -476,14 +475,11 @@ async fn read_body(
 }
 
 fn malformed_response() -> Response {
-    rpc::json_response(StatusCode::BAD_REQUEST, rpc::MALFORMED_BODY.as_bytes())
+    rpc::malformed_response()
 }
 
 fn internal_error_response() -> Response {
-    rpc::json_response(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        rpc::INTERNAL_SERVER_ERROR_BODY.as_bytes(),
-    )
+    rpc::internal_error_response()
 }
 
 fn section_error_response(error: SectionError) -> Response {
@@ -632,7 +628,7 @@ fn repaired_name(repaired: &[rpc::RepairedString], name: &str) -> bool {
             entry.path.as_slice(),
             [rpc::JsonPathSegment::Key(json), rpc::JsonPathSegment::Key(field)]
                 if json == "json" && field == "name"
-        ) && js_trim(&entry.value) == name
+        ) && js::trim(&entry.value) == name
     })
 }
 
@@ -735,7 +731,7 @@ fn parse_name(
         ));
         return None;
     };
-    let trimmed = js_trim(text);
+    let trimmed = js::trim(text);
     let length = trimmed.chars().count();
     if length == 0 {
         issues.push(rpc::too_small(
@@ -763,16 +759,6 @@ fn target_count_issue() -> rpc::Issue {
         vec![rpc::PathSegment::Key("botId")],
         "Provide exactly one of botId or groupId".to_string(),
     )
-}
-
-/// JavaScript's `String.prototype.trim()` whitespace and line terminals. NEL (U+0085) is not
-/// included, which is why a name wrapped in it keeps the character.
-fn js_trim(value: &str) -> &str {
-    value.trim_matches(is_js_whitespace)
-}
-
-fn is_js_whitespace(ch: char) -> bool {
-    matches!(ch, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
 /// Node's write sanitization for a name-like field: NUL and unpaired surrogates become U+FFFD,
@@ -1007,7 +993,7 @@ async fn create_in(
         .fetch_one(&mut **transaction)
         .await?;
     let row = SectionRow {
-        id: new_section_id(now_millis()),
+        id: new_cuid(now_millis()),
         name: sanitize_name(&request.name),
         position: max.map_or(0, |value| value.saturating_add(1)),
         created_at: String::new(),
@@ -1195,71 +1181,15 @@ async fn section_by_id(
     Ok(row.map(BotSection::from))
 }
 
-// The id shape Prisma's `cuid()` default produces: `c`, 8 base36 time digits, 4 counter digits, 4
-// process-fingerprint digits, and 8 random digits. Only the shape is contractual; ids are
-// normalized in comparisons.
-const ID_BLOCK: u32 = 36 * 36 * 36 * 36;
-const ID_RANDOM: u64 = 36 * 36 * 36 * 36 * 36 * 36 * 36 * 36;
-
-static COUNTER: AtomicU32 = AtomicU32::new(0);
-static ID_SEED: OnceLock<(u32, u32)> = OnceLock::new();
-
-fn new_section_id(now_ms: u64) -> String {
-    let (counter_start, fingerprint) = *ID_SEED.get_or_init(|| {
-        (
-            rand::random::<u32>() % ID_BLOCK,
-            rand::random::<u32>() % ID_BLOCK,
-        )
-    });
-    let counter = counter_start.wrapping_add(COUNTER.fetch_add(1, Ordering::Relaxed)) % ID_BLOCK;
-    let random = rand::random::<u64>() % ID_RANDOM;
-    format!(
-        "c{}{}{}{}",
-        base36(now_ms, 8),
-        base36(u64::from(counter), 4),
-        base36(u64::from(fingerprint), 4),
-        base36(random, 8)
-    )
-}
-
-fn now_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
-
-/// Lowercase base36, zero-padded to `width`; a wider value keeps its last `width` digits, as
-/// Node's `padStart(8, "0").slice(-8)` time prefix does.
-fn base36(mut value: u64, width: usize) -> String {
-    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut buffer = [b'0'; 16];
-    let mut start = buffer.len();
-    while value > 0 && start > 0 {
-        start -= 1;
-        buffer[start] = DIGITS[(value % 36) as usize];
-        value /= 36;
-    }
-    let text = std::str::from_utf8(&buffer[start..]).unwrap_or("0");
-    let digits = if text.len() > width {
-        &text[text.len() - width..]
-    } else {
-        text
-    };
-    let mut out = String::with_capacity(width);
-    for _ in digits.len()..width {
-        out.push('0');
-    }
-    out.push_str(digits);
-    out
-}
+// The id shape Prisma's `cuid()` default produces is shared with the approval-rule route.
 
 #[cfg(test)]
 mod tests {
     use super::{
-        BOT_SECTION_NAME_MAX_LENGTH, BotSection, RemovedSection, SectionError, base36, js_trim,
-        new_section_id, parse_create, parse_remove, parse_update, removed_body, sanitize_name,
-        section_body, sections_body,
+        BOT_SECTION_NAME_MAX_LENGTH, BotSection, RemovedSection, SectionError, parse_create,
+        parse_remove, parse_update, removed_body, sanitize_name, section_body, sections_body,
     };
+    use crate::js;
     use crate::rpc;
     use serde_json::json;
 
@@ -1469,7 +1399,7 @@ mod tests {
             ("\u{2028}x\u{2029}", "x"),
             ("\u{180e}x\u{180e}", "\u{180e}x\u{180e}"),
         ] {
-            assert_eq!(js_trim(input), expected, "{input:?}");
+            assert_eq!(js::trim(input), expected, "{input:?}");
         }
         assert_eq!(BOT_SECTION_NAME_MAX_LENGTH, 60);
     }
@@ -1482,23 +1412,6 @@ mod tests {
             "ab"
         );
         assert_eq!(sanitize_name("a\u{200d}b"), "a\u{200d}b");
-    }
-
-    #[test]
-    fn generated_ids_keep_the_cuid_shape() {
-        for _ in 0..100 {
-            let id = new_section_id(1_792_000_000_000);
-            assert_eq!(id.len(), 25, "{id}");
-            assert!(id.starts_with('c'), "{id}");
-            assert!(
-                id.bytes()
-                    .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase()),
-                "{id}"
-            );
-        }
-        assert_eq!(base36(1_792_000_000_000, 8), "mv8ej5ds");
-        assert_eq!(base36(0, 4), "0000");
-        assert_eq!(base36(u64::from(u32::MAX), 4).len(), 4);
     }
 
     #[test]
