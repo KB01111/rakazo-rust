@@ -116,3 +116,10 @@ The live preview proof passed on 2026-11-29. The rebuilt images ran:
 - The publish workflow's pull-request path filter includes `rust/edge/**`, `rust/api/**`, and each crate's `Cargo.toml` and `Cargo.lock`, so a Rust-only change validates the Docker targets that copy those crates.
 - `infra/compose/edge-caddy-entrypoint.sh` runs before Caddy in the production edge overlay and refuses to start when `CADDYFILE_PATH` is set and `EDGE_CADDYFILE_PATH` is not. The overlay passes both values into the container and mounts the guard; the Cloudflare/custom Caddyfile warning now fails closed.
 - `pnpm exec vitest run infra/updater/src/publish-workflow.test.ts` covers the per-image tags and the Rust path filter. The edge production config check covers the guard mount and exercises the guard's refuse/allow branches with a POSIX shell.
+
+## Round 4 review fixes
+
+- The pinned Caddy image has no entrypoint and its `Cmd` starts with `caddy`, so the overlay now supplies an explicit `command: [run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]`. The guard also strips a leading `caddy` argument, so both the overlay's explicit command and the image's original command shape reach Caddy without repeating the binary name.
+- The scheduled scan now checks `docker manifest inspect` for each image/tag before scanning. A missing tag records a `::warning::` and a job-summary reason, skips the Trivy scan and its artifact upload, and leaves the matrix job green. Published tags still scan normally.
+- The edge production config check passes the real overlay command through a fake `CADDY_BIN` that records the exact argument vector, and covers the leading-`caddy` legacy shape. The publish-workflow test pins the registry preflight, the scan condition, and the artifact condition.
+- The pinned Caddy image started with the overlay entrypoint and explicit command in a disposable container, and `validate`/`adapt` passed on `Caddyfile.edge` through the same entrypoint.

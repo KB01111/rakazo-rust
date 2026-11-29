@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -127,7 +128,15 @@ test("the production overlay is opt-in, unprivileged, and swaps only the Caddyfi
   assert.ok(overlay.includes("CADDYFILE_PATH"));
   const caddy = serviceBlock(overlay, "caddy");
   for (const guard of [
-    "/etc/caddy-guard/entrypoint.sh",
+    "entrypoint:",
+    "- /bin/sh",
+    "- /etc/caddy-guard/entrypoint.sh",
+    "command:",
+    "- run",
+    "- --config",
+    "- /etc/caddy/Caddyfile",
+    "- --adapter",
+    "- caddyfile",
     "./edge-caddy-entrypoint.sh:/etc/caddy-guard/entrypoint.sh:ro",
     // biome-ignore lint/suspicious/noTemplateCurlyInString: literal Compose interpolation
     "CADDYFILE_PATH: ${CADDYFILE_PATH:-}",
@@ -167,22 +176,39 @@ test("the edge Caddy entrypoint refuses a custom base Caddyfile without an edge 
   skip: process.platform === "win32" ? "requires a POSIX shell" : false,
 }, () => {
   const script = path.join(root, "infra/compose/edge-caddy-entrypoint.sh");
-  const run = (env) =>
-    spawnSync("sh", [script, "run", "--config", "/etc/caddy/Caddyfile"], {
+  const caddyArgs = ["run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"];
+  const temp = mkdtempSync(path.join(tmpdir(), "rakazo-edge-caddy-"));
+  const fakeCaddy = path.join(temp, "caddy");
+  writeFileSync(fakeCaddy, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+  chmodSync(fakeCaddy, 0o755);
+  const run = (env, args = caddyArgs) =>
+    spawnSync("sh", [script, ...args], {
       encoding: "utf8",
-      env: { ...process.env, CADDY_BIN: "/bin/echo", ...env },
+      env: { ...process.env, CADDY_BIN: fakeCaddy, ...env },
     });
-  const refused = run({ CADDYFILE_PATH: "./Caddyfile.prod", EDGE_CADDYFILE_PATH: "" });
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /EDGE_CADDYFILE_PATH/);
-  assert.equal(refused.stdout, "");
-  for (const env of [
-    { CADDYFILE_PATH: "", EDGE_CADDYFILE_PATH: "" },
-    { CADDYFILE_PATH: "./Caddyfile.prod", EDGE_CADDYFILE_PATH: "./Caddyfile.prod.edge" },
-  ]) {
-    const allowed = run(env);
-    assert.equal(allowed.status, 0, allowed.stderr);
-    assert.match(allowed.stdout, /run --config \/etc\/caddy\/Caddyfile/);
+  const assertCaddyArgs = (result) => {
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      result.stdout.trim().split("\n").filter(Boolean),
+      caddyArgs,
+      "the guard must pass Caddy's exact argument vector",
+    );
+  };
+  try {
+    const refused = run({ CADDYFILE_PATH: "./Caddyfile.prod", EDGE_CADDYFILE_PATH: "" });
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /EDGE_CADDYFILE_PATH/);
+    assert.equal(refused.stdout, "");
+    for (const env of [
+      { CADDYFILE_PATH: "", EDGE_CADDYFILE_PATH: "" },
+      { CADDYFILE_PATH: "./Caddyfile.prod", EDGE_CADDYFILE_PATH: "./Caddyfile.prod.edge" },
+    ]) {
+      assertCaddyArgs(run(env));
+    }
+    // The pinned image's original CMD starts with `caddy`; the guard accepts that shape too.
+    assertCaddyArgs(run({ CADDYFILE_PATH: "" }, ["caddy", ...caddyArgs]));
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
   }
 });
 

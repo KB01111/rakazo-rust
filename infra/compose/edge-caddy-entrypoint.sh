@@ -16,5 +16,11 @@ if [ -n "${CADDYFILE_PATH:-}" ] && [ -z "${EDGE_CADDYFILE_PATH:-}" ]; then
   exit 1
 fi
 
+# The pinned image's CMD starts with `caddy`. Accept that legacy shape too, so the guard works
+# whether the caller supplies Caddy's own arguments or the image's original command.
+if [ "${1:-}" = "caddy" ]; then
+  shift
+fi
+
 # CADDY_BIN lets the repository check exercise both branches without starting Caddy.
 exec "${CADDY_BIN:-/usr/bin/caddy}" "$@"

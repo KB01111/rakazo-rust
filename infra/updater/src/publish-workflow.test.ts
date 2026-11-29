@@ -186,13 +186,19 @@ describe("server image publish workflow", () => {
       edge: "edge",
       "api-health": "edge",
     });
-    const scan = dependencySecurity.jobs["published-images"].steps.find(
-      (step) => step.name === "Scan published image",
-    );
+    const published = dependencySecurity.jobs["published-images"];
+    const presence = published.steps.find((step) => step.id === "presence");
+    expect(presence?.run).toContain("docker manifest inspect");
+    expect(presence?.run).toContain("::warning::");
+    expect(presence?.run).toContain("GITHUB_STEP_SUMMARY");
+    const scan = published.steps.find((step) => step.name === "Scan published image");
+    expect(scan?.if).toBe("steps.presence.outputs.present == 'true'");
     expect(scan?.env?.IMAGE_REF).toBe(
       // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
       "ghcr.io/kb01111/rakazo/${{ matrix.image }}:${{ matrix.tag }}",
     );
+    const retain = published.steps.find((step) => step.name === "Retain image security reports");
+    expect(retain?.if).toContain("steps.presence.outputs.present == 'true'");
   });
 
   it("validates Rust edge and API changes for pull requests", () => {

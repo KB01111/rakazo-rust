@@ -122,8 +122,25 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Check whether the published tag exists
+        id: presence
+        env:
+          IMAGE_REF: ghcr.io/kb01111/rakazo/${{ matrix.image }}:${{ matrix.tag }}
+        run: |
+          if docker manifest inspect "$IMAGE_REF" >/dev/null 2>&1; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Skipping $IMAGE_REF: the tag is not published yet."
+            {
+              echo "### Skipped $IMAGE_REF"
+              echo ""
+              echo "The tag is not published yet. The scheduled scan will cover it after the next publish."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: ./.github/actions/setup-trivy
       - name: Scan published image
+        if: steps.presence.outputs.present == 'true'
         env:
           IMAGE_REF: ghcr.io/kb01111/rakazo/${{ matrix.image }}:${{ matrix.tag }}
           IMAGE_PLATFORM: linux/${{ matrix.arch }}
@@ -132,7 +149,7 @@ jobs:
           trivy version --format json > scanner-version.json
           trivy convert --format cyclonedx --output image-sbom.json image-vulnerabilities.json
       - name: Retain image security reports
-        if: always()
+        if: always() && steps.presence.outputs.present == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: published-image-security-${{ matrix.image }}-${{ matrix.arch }}-${{ matrix.tag }}

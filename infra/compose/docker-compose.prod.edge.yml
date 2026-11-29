@@ -144,6 +144,15 @@ services:
     entrypoint:
       - /bin/sh
       - /etc/caddy-guard/entrypoint.sh
+    # The pinned Caddy image has no entrypoint, so its CMD starts with `caddy`. The guard runs
+    # before Caddy and this explicit command supplies Caddy's own arguments without repeating the
+    # binary name.
+    command:
+      - run
+      - --config
+      - /etc/caddy/Caddyfile
+      - --adapter
+      - caddyfile
     environment:
       CADDYFILE_PATH: ${CADDYFILE_PATH:-}
       EDGE_CADDYFILE_PATH: ${EDGE_CADDYFILE_PATH:-}
