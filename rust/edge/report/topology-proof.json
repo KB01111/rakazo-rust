@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:5449",
+  "origin": "http://127.0.0.1:13166",
   "steps": {
     "health": {
       "edgeHealth": 200,
