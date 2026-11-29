@@ -248,12 +248,13 @@ pub fn decode_body(content_type: Option<&HeaderValue>, body: &[u8]) -> Decoded {
     decode_body_with_repairs(content_type, body).decoded
 }
 
-/// A decoded oRPC body plus the JSON string values whose lone surrogate escape was repaired.
-/// Node's driver encodes such a string to U+FFFD at the database, but its in-memory comparison
-/// still sees the raw surrogate; `update` uses the repaired values to keep that distinction.
+/// A decoded oRPC body plus the JSON strings whose lone surrogate escape was repaired, with their
+/// paths. Node's driver encodes such a string to U+FFFD at the database, but its in-memory
+/// comparison still sees the raw surrogate; `update` uses the `json.name` entry to keep that
+/// distinction.
 pub struct DecodedBody {
     pub decoded: Decoded,
-    pub repaired: Vec<String>,
+    pub repaired: Vec<RepairedString>,
 }
 
 pub fn decode_body_with_repairs(content_type: Option<&HeaderValue>, body: &[u8]) -> DecodedBody {
@@ -275,7 +276,7 @@ pub fn decode_body_with_repairs(content_type: Option<&HeaderValue>, body: &[u8])
     // that string as U+FFFD. Repair those escapes first so both sides store and look up the same
     // value instead of Rust rejecting a body Node serves. The original body also tells us which
     // strings carried the raw surrogate, because Node's no-op comparison uses the raw value.
-    let repaired_values = repaired_string_values(body);
+    let repaired_values = repaired_json_strings(body);
     let repaired = repair_lone_surrogates(body);
     let parse_body = repaired.as_deref().unwrap_or(body);
     let decoded = match serde_json::from_slice::<Value>(parse_body) {
@@ -371,116 +372,225 @@ fn hex4(bytes: &[u8]) -> Option<u16> {
     Some(value)
 }
 
-/// Decodes every JSON string that contained an unpaired surrogate escape, so the update route can
-/// tell a repaired value from one a client sent as U+FFFD itself. Node compares the raw in-memory
-/// string for its same-name no-op, which cannot equal the repaired value.
-fn repaired_string_values(body: &[u8]) -> Vec<String> {
-    let mut values = Vec::new();
-    let mut index = 0;
-    while index < body.len() {
-        if body[index] != b'"' {
-            index += 1;
-            continue;
+/// One segment of a JSON path to a repaired string.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum JsonPathSegment {
+    Key(String),
+    Index(usize),
+}
+
+/// A JSON string whose unpaired surrogate escape was repaired, with where it appeared.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepairedString {
+    pub path: Vec<JsonPathSegment>,
+    pub value: String,
+}
+
+/// Walks the body and records only the strings that contained an unpaired surrogate escape, with
+/// their JSON path. The update route needs the `json.name` path specifically: Node strips unknown
+/// keys before its same-name comparison, and a repaired value elsewhere must not change that.
+fn repaired_json_strings(body: &[u8]) -> Vec<RepairedString> {
+    let mut parser = JsonStrings {
+        body,
+        index: 0,
+        path: Vec::new(),
+        repaired: Vec::new(),
+    };
+    parser.value();
+    parser.repaired
+}
+
+struct JsonStrings<'a> {
+    body: &'a [u8],
+    index: usize,
+    path: Vec<JsonPathSegment>,
+    repaired: Vec<RepairedString>,
+}
+
+impl JsonStrings<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.body.get(self.index).copied()
+    }
+
+    fn skip_whitespace(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\n' | b'\r' | b'\t')) {
+            self.index += 1;
         }
-        let mut cursor = index + 1;
+    }
+
+    fn value(&mut self) {
+        self.skip_whitespace();
+        match self.peek() {
+            Some(b'{') => self.object(),
+            Some(b'[') => self.array(),
+            Some(b'"') => {
+                if let Some((value, repaired)) = self.string()
+                    && repaired
+                {
+                    self.repaired.push(RepairedString {
+                        path: self.path.clone(),
+                        value,
+                    });
+                }
+            }
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            Some(b't') => self.literal(b"true"),
+            Some(b'f') => self.literal(b"false"),
+            Some(b'n') => self.literal(b"null"),
+            _ => {}
+        }
+    }
+
+    fn object(&mut self) {
+        self.index += 1;
+        loop {
+            self.skip_whitespace();
+            match self.peek() {
+                Some(b'}') => {
+                    self.index += 1;
+                    return;
+                }
+                Some(b'"') => {
+                    let Some((key, _)) = self.string() else {
+                        return;
+                    };
+                    self.skip_whitespace();
+                    if self.peek() != Some(b':') {
+                        return;
+                    }
+                    self.index += 1;
+                    self.path.push(JsonPathSegment::Key(key));
+                    self.value();
+                    self.path.pop();
+                    self.skip_whitespace();
+                    match self.peek() {
+                        Some(b',') => self.index += 1,
+                        Some(b'}') => {
+                            self.index += 1;
+                            return;
+                        }
+                        _ => return,
+                    }
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn array(&mut self) {
+        self.index += 1;
+        let mut item = 0usize;
+        loop {
+            self.skip_whitespace();
+            if self.peek() == Some(b']') {
+                self.index += 1;
+                return;
+            }
+            self.path.push(JsonPathSegment::Index(item));
+            self.value();
+            self.path.pop();
+            item += 1;
+            self.skip_whitespace();
+            match self.peek() {
+                Some(b',') => self.index += 1,
+                Some(b']') => {
+                    self.index += 1;
+                    return;
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn number(&mut self) {
+        while matches!(
+            self.peek(),
+            Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+        ) {
+            self.index += 1;
+        }
+    }
+
+    fn literal(&mut self, literal: &[u8]) {
+        if self.body[self.index..].starts_with(literal) {
+            self.index += literal.len();
+        }
+    }
+
+    /// Decodes one JSON string, returning its value and whether a lone surrogate was repaired.
+    fn string(&mut self) -> Option<(String, bool)> {
+        if self.peek() != Some(b'"') {
+            return None;
+        }
+        self.index += 1;
         let mut decoded = Vec::new();
         let mut repaired = false;
-        let mut closed = false;
-        while cursor < body.len() {
-            match body[cursor] {
+        loop {
+            match self.peek()? {
                 b'"' => {
-                    closed = true;
-                    cursor += 1;
-                    break;
+                    self.index += 1;
+                    return String::from_utf8(decoded)
+                        .ok()
+                        .map(|value| (value, repaired));
                 }
                 b'\\' => {
-                    let Some(escape) = body.get(cursor + 1).copied() else {
-                        cursor = body.len();
-                        break;
-                    };
+                    self.index += 1;
+                    let escape = self.peek()?;
+                    self.index += 1;
                     match escape {
-                        b'u' if cursor + 6 <= body.len() => {
-                            let Some(unit) = hex4(&body[cursor + 2..cursor + 6]) else {
-                                cursor += 6;
-                                continue;
-                            };
+                        b'u' => {
+                            let unit = self.hex4()?;
                             if (0xd800..=0xdbff).contains(&unit) {
-                                if cursor + 12 <= body.len()
-                                    && body[cursor + 6] == b'\\'
-                                    && body[cursor + 7] == b'u'
-                                    && hex4(&body[cursor + 8..cursor + 12])
-                                        .is_some_and(|low| (0xdc00..=0xdfff).contains(&low))
+                                if self.peek() == Some(b'\\')
+                                    && self.body.get(self.index + 1) == Some(&b'u')
                                 {
-                                    let low = hex4(&body[cursor + 8..cursor + 12]).unwrap_or(0);
-                                    let code = 0x10000
-                                        + ((u32::from(unit) - 0xd800) << 10)
-                                        + (u32::from(low) - 0xdc00);
-                                    push_code_point(&mut decoded, code);
-                                    cursor += 12;
-                                    continue;
+                                    let saved = self.index;
+                                    self.index += 2;
+                                    match self.hex4() {
+                                        Some(low) if (0xdc00..=0xdfff).contains(&low) => {
+                                            let code = 0x10000
+                                                + ((u32::from(unit) - 0xd800) << 10)
+                                                + (u32::from(low) - 0xdc00);
+                                            push_code_point(&mut decoded, code);
+                                            continue;
+                                        }
+                                        _ => self.index = saved,
+                                    }
                                 }
                                 push_code_point(&mut decoded, 0xfffd);
                                 repaired = true;
-                                cursor += 6;
                             } else if (0xdc00..=0xdfff).contains(&unit) {
                                 push_code_point(&mut decoded, 0xfffd);
                                 repaired = true;
-                                cursor += 6;
                             } else {
                                 push_code_point(&mut decoded, u32::from(unit));
-                                cursor += 6;
                             }
                         }
-                        b'"' => {
-                            decoded.push(b'"');
-                            cursor += 2;
-                        }
-                        b'\\' => {
-                            decoded.push(b'\\');
-                            cursor += 2;
-                        }
-                        b'/' => {
-                            decoded.push(b'/');
-                            cursor += 2;
-                        }
-                        b'b' => {
-                            decoded.push(0x08);
-                            cursor += 2;
-                        }
-                        b'f' => {
-                            decoded.push(0x0c);
-                            cursor += 2;
-                        }
-                        b'n' => {
-                            decoded.push(b'\n');
-                            cursor += 2;
-                        }
-                        b'r' => {
-                            decoded.push(b'\r');
-                            cursor += 2;
-                        }
-                        b't' => {
-                            decoded.push(b'\t');
-                            cursor += 2;
-                        }
-                        _ => cursor += 2,
+                        b'"' => decoded.push(b'"'),
+                        b'\\' => decoded.push(b'\\'),
+                        b'/' => decoded.push(b'/'),
+                        b'b' => decoded.push(0x08),
+                        b'f' => decoded.push(0x0c),
+                        b'n' => decoded.push(b'\n'),
+                        b'r' => decoded.push(b'\r'),
+                        b't' => decoded.push(b'\t'),
+                        _ => return None,
                     }
                 }
                 byte => {
                     decoded.push(byte);
-                    cursor += 1;
+                    self.index += 1;
                 }
             }
         }
-        if closed
-            && repaired
-            && let Ok(text) = String::from_utf8(decoded)
-        {
-            values.push(text);
-        }
-        index = cursor.max(index + 1);
     }
-    values
+
+    fn hex4(&mut self) -> Option<u16> {
+        let end = self.index + 4;
+        let unit = hex4(self.body.get(self.index..end)?)?;
+        self.index = end;
+        Some(unit)
+    }
 }
 
 fn push_code_point(out: &mut Vec<u8>, code: u32) {
@@ -526,18 +636,43 @@ mod tests {
     }
 
     #[test]
-    fn repaired_string_values_finds_only_repaired_strings() {
+    fn repaired_strings_record_their_json_paths() {
+        use super::{JsonPathSegment, RepairedString};
+
+        let repaired =
+            super::repaired_json_strings(br#"{"json":{"name":"\ud800","other":"\udc00"}}"#);
         assert_eq!(
-            super::repaired_string_values(br#"{"json":{"name":"\ud800","other":"plain"}}"#),
-            ["\u{fffd}"]
+            repaired,
+            [
+                RepairedString {
+                    path: vec![
+                        JsonPathSegment::Key("json".to_string()),
+                        JsonPathSegment::Key("name".to_string())
+                    ],
+                    value: "\u{fffd}".to_string()
+                },
+                RepairedString {
+                    path: vec![
+                        JsonPathSegment::Key("json".to_string()),
+                        JsonPathSegment::Key("other".to_string())
+                    ],
+                    value: "\u{fffd}".to_string()
+                }
+            ]
         );
         assert_eq!(
-            super::repaired_string_values(br#"{"json":{"name":"a\udc00b"}}"#),
-            ["a\u{fffd}b"]
+            super::repaired_json_strings(br#"{"json":{"name":"a\udc00b"}}"#),
+            [RepairedString {
+                path: vec![
+                    JsonPathSegment::Key("json".to_string()),
+                    JsonPathSegment::Key("name".to_string())
+                ],
+                value: "a\u{fffd}b".to_string()
+            }]
         );
         assert_eq!(
-            super::repaired_string_values(br#"{"json":{"name":"\ud83d\ude00"}}"#),
-            Vec::<String>::new()
+            super::repaired_json_strings(br#"{"json":{"name":"\ud83d\ude00"}}"#),
+            Vec::<RepairedString>::new()
         );
     }
 

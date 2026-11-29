@@ -99,12 +99,12 @@ export async function readBotSectionRows({ databaseUrl, spaceId }) {
       [spaceId],
     );
     const bots = await client.query(
-      `SELECT "id", "spaceId", "userId", "sectionId", "archivedAt", "updatedAt"
+      `SELECT "id", "spaceId", "userId", "name", "position", "sectionId", "archivedAt", "createdAt", "updatedAt"
        FROM "bots" WHERE "spaceId" = $1 ORDER BY "id"`,
       [spaceId],
     );
     const groups = await client.query(
-      `SELECT "id", "spaceId", "userId", "sectionId", "archivedAt", "updatedAt"
+      `SELECT "id", "spaceId", "userId", "name", "sectionId", "archivedAt", "createdAt", "updatedAt"
        FROM "chat_groups" WHERE "spaceId" = $1 ORDER BY "id"`,
       [spaceId],
     );

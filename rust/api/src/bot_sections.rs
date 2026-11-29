@@ -593,7 +593,10 @@ fn parse_create(input: Option<&Value>) -> Result<ParsedCreate, Vec<u8>> {
 }
 
 /// Node's `z.object({ sectionId: Id, name: BotSectionName })` validation, in key order.
-fn parse_update(input: Option<&Value>, repaired: &[String]) -> Result<ParsedUpdate, Vec<u8>> {
+fn parse_update(
+    input: Option<&Value>,
+    repaired: &[rpc::RepairedString],
+) -> Result<ParsedUpdate, Vec<u8>> {
     let Some(object) = input.and_then(Value::as_object) else {
         return Err(rpc::validation_body(&[rpc::expected_object(
             rpc::json_type(input),
@@ -610,7 +613,7 @@ fn parse_update(input: Option<&Value>, repaired: &[String]) -> Result<ParsedUpda
     let name = parse_name(object.get("name"), &mut issues, &mut type_failed);
     let name_repaired = name
         .as_deref()
-        .is_some_and(|name| repaired.iter().any(|value| js_trim(value) == name));
+        .is_some_and(|name| repaired_name(repaired, name));
     match (section_id, name) {
         (Some(section_id), Some(name)) if issues.is_empty() => Ok(ParsedUpdate {
             section_id,
@@ -619,6 +622,18 @@ fn parse_update(input: Option<&Value>, repaired: &[String]) -> Result<ParsedUpda
         }),
         _ => Err(rpc::validation_body(&issues)),
     }
+}
+
+/// Only a repaired `json.name` changes Node's same-name comparison. A repaired id, key, or ignored
+/// unknown value is not part of that comparison, so it must not take the lock path.
+fn repaired_name(repaired: &[rpc::RepairedString], name: &str) -> bool {
+    repaired.iter().any(|entry| {
+        matches!(
+            entry.path.as_slice(),
+            [rpc::JsonPathSegment::Key(json), rpc::JsonPathSegment::Key(field)]
+                if json == "json" && field == "name"
+        ) && js_trim(&entry.value) == name
+    })
 }
 
 /// Node's `z.object({ sectionId: Id })` validation.
@@ -1409,18 +1424,37 @@ mod tests {
     }
 
     #[test]
-    fn a_repaired_name_is_never_a_same_name_no_op() {
+    fn only_a_repaired_json_name_sets_the_no_op_flag() {
+        let name_path = vec![
+            rpc::JsonPathSegment::Key("json".to_string()),
+            rpc::JsonPathSegment::Key("name".to_string()),
+        ];
+        let extra_path = vec![
+            rpc::JsonPathSegment::Key("json".to_string()),
+            rpc::JsonPathSegment::Key("extra".to_string()),
+        ];
+        let repaired = |path: Vec<rpc::JsonPathSegment>, value: &str| rpc::RepairedString {
+            path,
+            value: value.to_string(),
+        };
+
         let value = json!({"sectionId":"s","name":"\u{fffd}"});
         assert!(!parse_update(Some(&value), &[]).unwrap().name_repaired);
         assert!(
-            parse_update(Some(&value), &["\u{fffd}".to_string()])
+            parse_update(Some(&value), &[repaired(name_path.clone(), "\u{fffd}")])
+                .unwrap()
+                .name_repaired
+        );
+        // A repaired id or unknown-key value is not Node's same-name comparison.
+        assert!(
+            !parse_update(Some(&value), &[repaired(extra_path, "\u{fffd}")])
                 .unwrap()
                 .name_repaired
         );
         // The comparison is against the trimmed name, as Node's Zod transform delivers it.
         let value = json!({"sectionId":"s","name":" x "});
         assert!(
-            parse_update(Some(&value), &["\u{feff}x\u{feff}".to_string()])
+            parse_update(Some(&value), &[repaired(name_path, "\u{feff}x\u{feff}")])
                 .unwrap()
                 .name_repaired
         );

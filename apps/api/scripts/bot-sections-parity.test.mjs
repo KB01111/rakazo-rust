@@ -834,6 +834,14 @@ const CASES = [
     expectedName: "Beta",
   },
   {
+    // Zod strips the unknown key; its repaired value is not the name, so this is still the
+    // same-name no-op and must not take the lock or bump updatedAt.
+    name: "update-unknown-key-repaired",
+    route: UPDATE_ROUTE,
+    input: (ids) => ({ sectionId: ids.sectionBeta, name: "Beta", extra: "\uD800" }),
+    expectedName: "Beta",
+  },
+  {
     name: "update-conflict",
     route: UPDATE_ROUTE,
     input: (ids) => ({ sectionId: ids.sectionGamma, name: "Beta" }),
