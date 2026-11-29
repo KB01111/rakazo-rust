@@ -5,6 +5,7 @@ import type { Context, Hono } from "hono";
 import { Hono as HonoApp } from "hono";
 import type { AppEnv } from "../env.js";
 import { isPrivatePeerRequest } from "../http/private-peer.js";
+import { requestBodyLimit } from "../http/request-body-limit.js";
 
 /** The private endpoint the Rust API asks to publish a roster change. */
 export const ROSTER_NOTIFICATIONS_PATH = "/internal/notifications/roster";
@@ -13,6 +14,8 @@ export const ROSTER_NOTIFICATIONS_TOKEN_HEADER = "x-rakazo-notifications-token";
 
 /** Most Space ids one call may name. The RPC path publishes one. */
 const MAX_SPACES = 64;
+/** A dedicated body ceiling, matching the auth routes' JSON limit. */
+const MAX_ROSTER_NOTIFICATION_BYTES = 64 * 1024;
 
 export interface RosterNotificationOptions {
   /** The dedicated credential; a request without it gets 404. */
@@ -35,9 +38,15 @@ export function rosterNotificationRoutes(options: RosterNotificationOptions): Ho
     getLogger().error("roster notification request failed", error);
     return c.json({ refusal: "error" }, 500);
   });
-  app.all(ROSTER_NOTIFICATIONS_PATH, async (c) => {
+  // The guard reads no body, so an unauthorized caller gets the same empty 404 whatever the body
+  // size; the dedicated limit runs only after the token and private peer are accepted.
+  app.use(ROSTER_NOTIFICATIONS_PATH, async (c, next) => {
     c.header("cache-control", "no-store");
     if (!isRosterNotificationRequest(c, options.token)) return c.body(null, 404);
+    await next();
+  });
+  app.use(ROSTER_NOTIFICATIONS_PATH, requestBodyLimit(MAX_ROSTER_NOTIFICATION_BYTES));
+  app.all(ROSTER_NOTIFICATIONS_PATH, async (c) => {
     let input: unknown;
     try {
       input = await c.req.json();

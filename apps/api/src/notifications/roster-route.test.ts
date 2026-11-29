@@ -80,6 +80,52 @@ describe("roster notification route", () => {
     expect(events.publishRosterChange).not.toHaveBeenCalled();
   });
 
+  it("refuses an oversized body before parsing, and only after the guard", async () => {
+    const { app, events } = mount();
+    const declared = await app.request(`http://api.test${ROSTER_NOTIFICATIONS_PATH}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": String(64 * 1024 + 1),
+        [ROSTER_NOTIFICATIONS_TOKEN_HEADER]: TOKEN,
+      },
+      body: "not json",
+    });
+    expect(declared.status).toBe(413);
+    expect(await declared.json()).toEqual({ error: "Request body is too large." });
+    expect(events.publishRosterChange).not.toHaveBeenCalled();
+
+    const streamed = new Request(`http://api.test${ROSTER_NOTIFICATIONS_PATH}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [ROSTER_NOTIFICATIONS_TOKEN_HEADER]: TOKEN,
+      },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(64 * 1024 + 1));
+          controller.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit & { duplex: "half" });
+    const streamedResponse = await app.request(streamed);
+    expect(streamedResponse.status).toBe(413);
+
+    // The guard precedes the limit, so an unauthorized oversized request is still the empty 404.
+    const unauthorized = await app.request(`http://api.test${ROSTER_NOTIFICATIONS_PATH}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": "70000",
+        [ROSTER_NOTIFICATIONS_TOKEN_HEADER]: "wrong-token",
+      },
+      body: "{}",
+    });
+    expect(unauthorized.status).toBe(404);
+    expect(await unauthorized.text()).toBe("");
+  });
+
   it("answers a publish failure as a sanitized server error", async () => {
     const secret = "synthetic-publisher-detail";
     const { app } = mount({

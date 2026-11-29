@@ -85,6 +85,9 @@ pub struct UpdateSectionRequest {
     pub space_id: String,
     pub section_id: String,
     pub name: String,
+    /// The raw input name had an unpaired surrogate, so Node's `existing.name === input.name`
+    /// no-op comparison cannot match the repaired value.
+    pub name_repaired: bool,
 }
 
 /// The validated `botSections.remove` input for one actor.
@@ -295,6 +298,13 @@ pub fn router(state: BotSectionsState) -> Router {
         .with_state(state)
 }
 
+/// These routes publish Node's roster signal, so they mount only when the deployment configured
+/// both the session verifier and the roster bridge. A self-host with only the auth token keeps
+/// every other auth route and leaves these four off rather than restoring the stale-sidebar bug.
+pub fn routes_configured(config: &Config) -> bool {
+    config.auth_sidecar_token.is_some() && config.notifications_token.is_some()
+}
+
 async fn list_route(State(state): State<BotSectionsState>, request: Request) -> Response {
     let incoming = request.headers().clone();
     let reply = state.auth.session(&incoming).await;
@@ -302,13 +312,15 @@ async fn list_route(State(state): State<BotSectionsState>, request: Request) -> 
         SessionOutcome::Actor {
             user_id, space_id, ..
         } => match read_body(&state, request, &incoming).await {
-            Ok(rpc::Decoded::Malformed) => malformed_response(),
-            Ok(_) => match state.sections.list(space_id, user_id).await {
-                Ok(sections) => match sections_body(&sections) {
-                    Ok(body) => rpc::json_response(StatusCode::OK, &body),
-                    Err(_) => internal_error_response(),
+            Ok(body) => match body.decoded {
+                rpc::Decoded::Malformed => malformed_response(),
+                _ => match state.sections.list(space_id, user_id).await {
+                    Ok(sections) => match sections_body(&sections) {
+                        Ok(body) => rpc::json_response(StatusCode::OK, &body),
+                        Err(_) => internal_error_response(),
+                    },
+                    Err(error) => section_error_response(error),
                 },
-                Err(error) => section_error_response(error),
             },
             Err(response) => *response,
         },
@@ -325,25 +337,27 @@ async fn create_route(State(state): State<BotSectionsState>, request: Request) -
         SessionOutcome::Actor {
             user_id, space_id, ..
         } => match read_body(&state, request, &incoming).await {
-            Ok(rpc::Decoded::Malformed) => malformed_response(),
-            Ok(decoded) => match parse_create(decoded.value()) {
-                Ok(input) => {
-                    let request = CreateSectionRequest {
-                        user_id: user_id.clone(),
-                        space_id: space_id.clone(),
-                        bot_id: input.bot_id,
-                        group_id: input.group_id,
-                        name: input.name,
-                    };
-                    match state.sections.create(request).await {
-                        Ok(section) => {
-                            publish_roster(&state, space_id).await;
-                            section_body_response(&section)
+            Ok(body) => match body.decoded {
+                rpc::Decoded::Malformed => malformed_response(),
+                decoded => match parse_create(decoded.value()) {
+                    Ok(input) => {
+                        let request = CreateSectionRequest {
+                            user_id: user_id.clone(),
+                            space_id: space_id.clone(),
+                            bot_id: input.bot_id,
+                            group_id: input.group_id,
+                            name: input.name,
+                        };
+                        match state.sections.create(request).await {
+                            Ok(section) => {
+                                publish_roster(&state, space_id).await;
+                                section_body_response(&section)
+                            }
+                            Err(error) => section_error_response(error),
                         }
-                        Err(error) => section_error_response(error),
                     }
-                }
-                Err(body) => rpc::json_response(StatusCode::BAD_REQUEST, &body),
+                    Err(body) => rpc::json_response(StatusCode::BAD_REQUEST, &body),
+                },
             },
             Err(response) => *response,
         },
@@ -360,25 +374,31 @@ async fn update_route(State(state): State<BotSectionsState>, request: Request) -
         SessionOutcome::Actor {
             user_id, space_id, ..
         } => match read_body(&state, request, &incoming).await {
-            Ok(rpc::Decoded::Malformed) => malformed_response(),
-            Ok(decoded) => match parse_update(decoded.value()) {
-                Ok(input) => {
-                    let request = UpdateSectionRequest {
-                        user_id: user_id.clone(),
-                        space_id: space_id.clone(),
-                        section_id: input.section_id,
-                        name: input.name,
-                    };
-                    match state.sections.update(request).await {
-                        Ok(section) => {
-                            publish_roster(&state, space_id).await;
-                            section_body_response(&section)
+            Ok(body) => {
+                let rpc::DecodedBody { decoded, repaired } = body;
+                match decoded {
+                    rpc::Decoded::Malformed => malformed_response(),
+                    decoded => match parse_update(decoded.value(), &repaired) {
+                        Ok(input) => {
+                            let request = UpdateSectionRequest {
+                                user_id: user_id.clone(),
+                                space_id: space_id.clone(),
+                                section_id: input.section_id,
+                                name: input.name,
+                                name_repaired: input.name_repaired,
+                            };
+                            match state.sections.update(request).await {
+                                Ok(section) => {
+                                    publish_roster(&state, space_id).await;
+                                    section_body_response(&section)
+                                }
+                                Err(error) => section_error_response(error),
+                            }
                         }
-                        Err(error) => section_error_response(error),
-                    }
+                        Err(body) => rpc::json_response(StatusCode::BAD_REQUEST, &body),
+                    },
                 }
-                Err(body) => rpc::json_response(StatusCode::BAD_REQUEST, &body),
-            },
+            }
             Err(response) => *response,
         },
         outcome => rpc::refusal(outcome, &reply),
@@ -394,26 +414,28 @@ async fn remove_route(State(state): State<BotSectionsState>, request: Request) -
         SessionOutcome::Actor {
             user_id, space_id, ..
         } => match read_body(&state, request, &incoming).await {
-            Ok(rpc::Decoded::Malformed) => malformed_response(),
-            Ok(decoded) => match parse_remove(decoded.value()) {
-                Ok(input) => {
-                    let request = RemoveSectionRequest {
-                        user_id: user_id.clone(),
-                        space_id: space_id.clone(),
-                        section_id: input.section_id,
-                    };
-                    match state.sections.remove_section(request).await {
-                        Ok(removed) => {
-                            publish_roster(&state, space_id).await;
-                            match removed_body(&removed) {
-                                Ok(body) => rpc::json_response(StatusCode::OK, &body),
-                                Err(_) => internal_error_response(),
+            Ok(body) => match body.decoded {
+                rpc::Decoded::Malformed => malformed_response(),
+                decoded => match parse_remove(decoded.value()) {
+                    Ok(input) => {
+                        let request = RemoveSectionRequest {
+                            user_id: user_id.clone(),
+                            space_id: space_id.clone(),
+                            section_id: input.section_id,
+                        };
+                        match state.sections.remove_section(request).await {
+                            Ok(removed) => {
+                                publish_roster(&state, space_id).await;
+                                match removed_body(&removed) {
+                                    Ok(body) => rpc::json_response(StatusCode::OK, &body),
+                                    Err(_) => internal_error_response(),
+                                }
                             }
+                            Err(error) => section_error_response(error),
                         }
-                        Err(error) => section_error_response(error),
                     }
-                }
-                Err(body) => rpc::json_response(StatusCode::BAD_REQUEST, &body),
+                    Err(body) => rpc::json_response(StatusCode::BAD_REQUEST, &body),
+                },
             },
             Err(response) => *response,
         },
@@ -440,9 +462,12 @@ async fn read_body(
     state: &BotSectionsState,
     request: Request,
     incoming: &axum::http::HeaderMap,
-) -> Result<rpc::Decoded, Box<Response>> {
+) -> Result<rpc::DecodedBody, Box<Response>> {
     match rpc::read_limited_body(request, state.body_limit).await {
-        Ok(body) => Ok(rpc::decode_body(incoming.get(header::CONTENT_TYPE), &body)),
+        Ok(body) => Ok(rpc::decode_body_with_repairs(
+            incoming.get(header::CONTENT_TYPE),
+            &body,
+        )),
         Err(_) => Err(Box::new(rpc::json_response(
             StatusCode::PAYLOAD_TOO_LARGE,
             &state.too_large_body,
@@ -523,6 +548,7 @@ struct ParsedCreate {
 struct ParsedUpdate {
     section_id: String,
     name: String,
+    name_repaired: bool,
 }
 
 struct ParsedRemove {
@@ -567,7 +593,7 @@ fn parse_create(input: Option<&Value>) -> Result<ParsedCreate, Vec<u8>> {
 }
 
 /// Node's `z.object({ sectionId: Id, name: BotSectionName })` validation, in key order.
-fn parse_update(input: Option<&Value>) -> Result<ParsedUpdate, Vec<u8>> {
+fn parse_update(input: Option<&Value>, repaired: &[String]) -> Result<ParsedUpdate, Vec<u8>> {
     let Some(object) = input.and_then(Value::as_object) else {
         return Err(rpc::validation_body(&[rpc::expected_object(
             rpc::json_type(input),
@@ -582,10 +608,15 @@ fn parse_update(input: Option<&Value>) -> Result<ParsedUpdate, Vec<u8>> {
         &mut type_failed,
     );
     let name = parse_name(object.get("name"), &mut issues, &mut type_failed);
+    let name_repaired = name
+        .as_deref()
+        .is_some_and(|name| repaired.iter().any(|value| js_trim(value) == name));
     match (section_id, name) {
-        (Some(section_id), Some(name)) if issues.is_empty() => {
-            Ok(ParsedUpdate { section_id, name })
-        }
+        (Some(section_id), Some(name)) if issues.is_empty() => Ok(ParsedUpdate {
+            section_id,
+            name,
+            name_repaired,
+        }),
         _ => Err(rpc::validation_body(&issues)),
     }
 }
@@ -1040,7 +1071,9 @@ async fn update_in(
     else {
         return Err(SectionError::NotFound);
     };
-    if existing.name == request.name {
+    // Node compares the raw in-memory input name; a repaired lone surrogate can never equal a
+    // stored U+FFFD, so it must take the lock and the conflict lookup like Node does.
+    if !request.name_repaired && existing.name == request.name {
         return Ok(existing);
     }
 
@@ -1356,12 +1389,12 @@ mod tests {
         ];
         for (label, value, expected) in values {
             assert_eq!(
-                parse_update(Some(&value)).err().unwrap(),
+                parse_update(Some(&value), &[]).err().unwrap(),
                 expected,
                 "{label}"
             );
         }
-        assert_eq!(parse_update(None).err().unwrap(), OBJECT_UNDEFINED);
+        assert_eq!(parse_update(None, &[]).err().unwrap(), OBJECT_UNDEFINED);
         assert_eq!(parse_remove(None).err().unwrap(), OBJECT_UNDEFINED);
         assert_eq!(
             parse_remove(Some(&json!({"sectionId":5}))).err().unwrap(),
@@ -1372,6 +1405,24 @@ mod tests {
                 .unwrap()
                 .section_id,
             "s"
+        );
+    }
+
+    #[test]
+    fn a_repaired_name_is_never_a_same_name_no_op() {
+        let value = json!({"sectionId":"s","name":"\u{fffd}"});
+        assert!(!parse_update(Some(&value), &[]).unwrap().name_repaired);
+        assert!(
+            parse_update(Some(&value), &["\u{fffd}".to_string()])
+                .unwrap()
+                .name_repaired
+        );
+        // The comparison is against the trimmed name, as Node's Zod transform delivers it.
+        let value = json!({"sectionId":"s","name":" x "});
+        assert!(
+            parse_update(Some(&value), &["\u{feff}x\u{feff}".to_string()])
+                .unwrap()
+                .name_repaired
         );
     }
 

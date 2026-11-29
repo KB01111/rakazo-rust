@@ -357,6 +357,7 @@ async fn create_and_a_real_rename_wait_on_the_space_lock() {
         space_id: fixture.space_id.clone(),
         section_id: fixture.second_section.clone(),
         name: "Renamed".to_string(),
+        name_repaired: false,
     };
     let mut update = tokio::spawn(async move { update_store.update(update_request).await });
     assert!(
@@ -380,6 +381,7 @@ async fn create_and_a_real_rename_wait_on_the_space_lock() {
             space_id: fixture.space_id.clone(),
             section_id: fixture.second_section.clone(),
             name: "Renamed".to_string(),
+            name_repaired: false,
         })
         .await
         .unwrap();

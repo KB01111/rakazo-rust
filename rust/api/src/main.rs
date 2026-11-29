@@ -20,7 +20,7 @@ use rakazo_api_health::auth::AuthClient;
 use rakazo_api_health::availability::{AvailabilityState, OwnedItems};
 use rakazo_api_health::availability_choose::{AvailabilityChooseState, ChoicePlacement};
 use rakazo_api_health::availability_set::{AvailabilitySetState, ItemPlacement};
-use rakazo_api_health::bot_sections::{BotSectionsState, SectionStore};
+use rakazo_api_health::bot_sections::{BotSectionsState, SectionStore, routes_configured};
 use rakazo_api_health::claims::ClaimsState;
 use rakazo_api_health::config::Config;
 use rakazo_api_health::db::Database;
@@ -168,13 +168,23 @@ fn bot_sections_state(
     config: &Config,
     database: &Database,
 ) -> Result<Option<BotSectionsState>, Box<dyn std::error::Error>> {
+    if !routes_configured(config) {
+        return Ok(None);
+    }
     let Some(token) = config.auth_sidecar_token.clone() else {
+        return Ok(None);
+    };
+    let Some(roster) = RosterSignal::from_config(config)? else {
         return Ok(None);
     };
     let auth = AuthClient::new(config.internal_session_url(), token)?;
     let sections = SectionStore::from_pool(database.pool());
-    let roster = RosterSignal::from_config(config)?;
-    Ok(Some(BotSectionsState::new(auth, config, sections, roster)?))
+    Ok(Some(BotSectionsState::new(
+        auth,
+        config,
+        sections,
+        Some(roster),
+    )?))
 }
 
 fn emit_line(line: &str) {

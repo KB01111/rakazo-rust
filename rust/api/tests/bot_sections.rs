@@ -517,6 +517,7 @@ async fn update_and_remove_serve_node_bytes() {
     let calls = calls.lock().await;
     assert_eq!(calls.update[0].section_id, "section-1");
     assert_eq!(calls.update[0].name, "Renamed");
+    assert!(!calls.update[0].name_repaired);
     assert_eq!(calls.remove[0].section_id, "section-1");
 }
 
@@ -565,6 +566,22 @@ async fn refused_writes_do_not_publish_a_roster_signal() {
         }
         assert!(published.lock().await.is_empty());
     }
+}
+
+#[tokio::test]
+async fn a_lone_surrogate_update_is_flagged_for_the_store() {
+    let (store, calls) = ok_store();
+    let (route, _stub, _) = start_sections(actor_reply(), store).await;
+    let response = post_json(
+        &route.base,
+        BOT_SECTIONS_UPDATE_PATH,
+        r#"{"json":{"sectionId":"section-1","name":"\ud800"}}"#,
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    let calls = calls.lock().await;
+    assert!(calls.update[0].name_repaired);
+    assert_eq!(calls.update[0].name, "\u{fffd}");
 }
 
 #[tokio::test]
@@ -898,6 +915,56 @@ async fn route_serves_only_the_exact_targets_and_post() {
         let response = raw_post(&route.base, path, &[]).await;
         assert_eq!(response.status, 404, "{path}");
     }
+}
+
+#[tokio::test]
+async fn only_the_auth_token_keeps_bot_sections_off_but_other_auth_routes_on() {
+    use rakazo_api_health::availability::{AccountItem, AvailabilityState, OwnedItems};
+    use rakazo_api_health::claims::{Claims, ClaimsState};
+    use rakazo_api_health::degraded::Degraded;
+    use rakazo_api_health::health::HealthState;
+    use rakazo_api_health::presets::PresetsState;
+
+    let (stub, _seen) = start_stub(actor_reply()).await;
+    let auth = || auth_client(&stub.base, Duration::from_secs(2));
+    let health = HealthState::new(
+        None,
+        Arc::new(Degraded::new(&Url::parse("http://127.0.0.1:1").unwrap()).unwrap()),
+    );
+    let claims = ClaimsState::new(Claims::new(|| async { Ok(Vec::new()) }));
+    let presets = PresetsState::with_limits(auth(), WEB_ORIGIN, 16 * 1024 * 1024, 10).unwrap();
+    let items = OwnedItems::new(|_user| async { Ok(Vec::<AccountItem>::new()) });
+    let availability =
+        AvailabilityState::with_limits(auth(), WEB_ORIGIN, 16 * 1024 * 1024, 10, items).unwrap();
+    let app = rakazo_api_health::router_with_routes(
+        health,
+        claims,
+        Some(presets),
+        Some(availability),
+        None,
+        None,
+        None,
+    );
+    let server = TestServer::start(app).await;
+
+    let presets_response = post(
+        &server.base,
+        "/rpc/capabilities/sourcePresets",
+        &[("origin", WEB_ORIGIN)],
+        b"{}".to_vec(),
+    )
+    .await;
+    assert_eq!(presets_response.status, 200);
+    let availability_response = post(
+        &server.base,
+        "/rpc/availability/items",
+        &[("origin", WEB_ORIGIN)],
+        b"{}".to_vec(),
+    )
+    .await;
+    assert_eq!(availability_response.status, 200);
+    let sections = post_json(&server.base, BOT_SECTIONS_LIST_PATH, "{}").await;
+    assert_eq!(sections.status, 404);
 }
 
 #[tokio::test]

@@ -93,6 +93,36 @@ fn notifications_token_is_optional_and_validated() {
 }
 
 #[test]
+fn bot_section_routes_require_both_tokens() {
+    use rakazo_api_health::bot_sections::routes_configured;
+
+    let neither = Config::from_values(&valid()).unwrap();
+    let mut auth = valid();
+    auth.insert(
+        AUTH_SIDECAR_TOKEN_ENV.to_string(),
+        SIDECAR_TOKEN.to_string(),
+    );
+    let only_auth = Config::from_values(&auth).unwrap();
+    let mut notifications = valid();
+    notifications.insert(
+        NOTIFICATIONS_TOKEN_ENV.to_string(),
+        "synthetic-notifications-token-0123456789".to_string(),
+    );
+    let only_notifications = Config::from_values(&notifications).unwrap();
+    let mut both = auth.clone();
+    both.insert(
+        NOTIFICATIONS_TOKEN_ENV.to_string(),
+        "synthetic-notifications-token-0123456789".to_string(),
+    );
+    let both = Config::from_values(&both).unwrap();
+
+    assert!(!routes_configured(&neither));
+    assert!(!routes_configured(&only_auth));
+    assert!(!routes_configured(&only_notifications));
+    assert!(routes_configured(&both));
+}
+
+#[test]
 fn auth_sidecar_configuration_is_optional_and_validated() {
     let mut enabled = valid();
     enabled.insert(

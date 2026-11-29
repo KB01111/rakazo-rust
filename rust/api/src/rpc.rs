@@ -245,6 +245,18 @@ impl Decoded {
 }
 
 pub fn decode_body(content_type: Option<&HeaderValue>, body: &[u8]) -> Decoded {
+    decode_body_with_repairs(content_type, body).decoded
+}
+
+/// A decoded oRPC body plus the JSON string values whose lone surrogate escape was repaired.
+/// Node's driver encodes such a string to U+FFFD at the database, but its in-memory comparison
+/// still sees the raw surrogate; `update` uses the repaired values to keep that distinction.
+pub struct DecodedBody {
+    pub decoded: Decoded,
+    pub repaired: Vec<String>,
+}
+
+pub fn decode_body_with_repairs(content_type: Option<&HeaderValue>, body: &[u8]) -> DecodedBody {
     // oRPC treats a missing or empty Content-Type as JSON (`!contentType`) and checks the prefix
     // case-sensitively. Other media types become a string, FormData, or a File; the RPC routes
     // accept only the JSON envelope, and multipart is a documented difference.
@@ -254,14 +266,19 @@ pub fn decode_body(content_type: Option<&HeaderValue>, body: &[u8]) -> Decoded {
             .is_ok_and(|value| value.is_empty() || value.starts_with("application/json"))
     });
     if !json || body.is_empty() {
-        return Decoded::Missing;
+        return DecodedBody {
+            decoded: Decoded::Missing,
+            repaired: Vec::new(),
+        };
     }
     // Node's `JSON.parse` accepts a lone surrogate escape, and its database driver then encodes
     // that string as U+FFFD. Repair those escapes first so both sides store and look up the same
-    // value instead of Rust rejecting a body Node serves.
+    // value instead of Rust rejecting a body Node serves. The original body also tells us which
+    // strings carried the raw surrogate, because Node's no-op comparison uses the raw value.
+    let repaired_values = repaired_string_values(body);
     let repaired = repair_lone_surrogates(body);
-    let body = repaired.as_deref().unwrap_or(body);
-    match serde_json::from_slice::<Value>(body) {
+    let parse_body = repaired.as_deref().unwrap_or(body);
+    let decoded = match serde_json::from_slice::<Value>(parse_body) {
         Ok(Value::Object(object)) => match object.get("json") {
             Some(value) => Decoded::Input(value.clone()),
             None => Decoded::Missing,
@@ -269,6 +286,10 @@ pub fn decode_body(content_type: Option<&HeaderValue>, body: &[u8]) -> Decoded {
         Ok(Value::Null) | Err(_) => Decoded::Malformed,
         // A bare array, string, number, or boolean is not an oRPC envelope, so oRPC reads no input.
         Ok(_) => Decoded::Missing,
+    };
+    DecodedBody {
+        decoded,
+        repaired: repaired_values,
     }
 }
 
@@ -350,6 +371,125 @@ fn hex4(bytes: &[u8]) -> Option<u16> {
     Some(value)
 }
 
+/// Decodes every JSON string that contained an unpaired surrogate escape, so the update route can
+/// tell a repaired value from one a client sent as U+FFFD itself. Node compares the raw in-memory
+/// string for its same-name no-op, which cannot equal the repaired value.
+fn repaired_string_values(body: &[u8]) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut index = 0;
+    while index < body.len() {
+        if body[index] != b'"' {
+            index += 1;
+            continue;
+        }
+        let mut cursor = index + 1;
+        let mut decoded = Vec::new();
+        let mut repaired = false;
+        let mut closed = false;
+        while cursor < body.len() {
+            match body[cursor] {
+                b'"' => {
+                    closed = true;
+                    cursor += 1;
+                    break;
+                }
+                b'\\' => {
+                    let Some(escape) = body.get(cursor + 1).copied() else {
+                        cursor = body.len();
+                        break;
+                    };
+                    match escape {
+                        b'u' if cursor + 6 <= body.len() => {
+                            let Some(unit) = hex4(&body[cursor + 2..cursor + 6]) else {
+                                cursor += 6;
+                                continue;
+                            };
+                            if (0xd800..=0xdbff).contains(&unit) {
+                                if cursor + 12 <= body.len()
+                                    && body[cursor + 6] == b'\\'
+                                    && body[cursor + 7] == b'u'
+                                    && hex4(&body[cursor + 8..cursor + 12])
+                                        .is_some_and(|low| (0xdc00..=0xdfff).contains(&low))
+                                {
+                                    let low = hex4(&body[cursor + 8..cursor + 12]).unwrap_or(0);
+                                    let code = 0x10000
+                                        + ((u32::from(unit) - 0xd800) << 10)
+                                        + (u32::from(low) - 0xdc00);
+                                    push_code_point(&mut decoded, code);
+                                    cursor += 12;
+                                    continue;
+                                }
+                                push_code_point(&mut decoded, 0xfffd);
+                                repaired = true;
+                                cursor += 6;
+                            } else if (0xdc00..=0xdfff).contains(&unit) {
+                                push_code_point(&mut decoded, 0xfffd);
+                                repaired = true;
+                                cursor += 6;
+                            } else {
+                                push_code_point(&mut decoded, u32::from(unit));
+                                cursor += 6;
+                            }
+                        }
+                        b'"' => {
+                            decoded.push(b'"');
+                            cursor += 2;
+                        }
+                        b'\\' => {
+                            decoded.push(b'\\');
+                            cursor += 2;
+                        }
+                        b'/' => {
+                            decoded.push(b'/');
+                            cursor += 2;
+                        }
+                        b'b' => {
+                            decoded.push(0x08);
+                            cursor += 2;
+                        }
+                        b'f' => {
+                            decoded.push(0x0c);
+                            cursor += 2;
+                        }
+                        b'n' => {
+                            decoded.push(b'\n');
+                            cursor += 2;
+                        }
+                        b'r' => {
+                            decoded.push(b'\r');
+                            cursor += 2;
+                        }
+                        b't' => {
+                            decoded.push(b'\t');
+                            cursor += 2;
+                        }
+                        _ => cursor += 2,
+                    }
+                }
+                byte => {
+                    decoded.push(byte);
+                    cursor += 1;
+                }
+            }
+        }
+        if closed
+            && repaired
+            && let Ok(text) = String::from_utf8(decoded)
+        {
+            values.push(text);
+        }
+        index = cursor.max(index + 1);
+    }
+    values
+}
+
+fn push_code_point(out: &mut Vec<u8>, code: u32) {
+    if let Some(character) = char::from_u32(code) {
+        let mut buffer = [0u8; 4];
+        out.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Decoded, decode_body, repair_lone_surrogates};
@@ -382,6 +522,22 @@ mod tests {
         assert_eq!(
             decoded(br#"{"json":{"name":"\ud83d\ude00"}}"#),
             json!({"name": "😀"})
+        );
+    }
+
+    #[test]
+    fn repaired_string_values_finds_only_repaired_strings() {
+        assert_eq!(
+            super::repaired_string_values(br#"{"json":{"name":"\ud800","other":"plain"}}"#),
+            ["\u{fffd}"]
+        );
+        assert_eq!(
+            super::repaired_string_values(br#"{"json":{"name":"a\udc00b"}}"#),
+            ["a\u{fffd}b"]
+        );
+        assert_eq!(
+            super::repaired_string_values(br#"{"json":{"name":"\ud83d\ude00"}}"#),
+            Vec::<String>::new()
         );
     }
 

@@ -94,16 +94,18 @@ export async function seedBotSectionTargets({ databaseUrl, userId, spaceId }) {
 export async function readBotSectionRows({ databaseUrl, spaceId }) {
   return withSystemClient(databaseUrl, async (client) => {
     const sections = await client.query(
-      `SELECT "id", "name", "position" FROM "bot_sections"
-       WHERE "spaceId" = $1 ORDER BY "id"`,
+      `SELECT "id", "spaceId", "userId", "name", "position", "createdAt", "updatedAt"
+       FROM "bot_sections" WHERE "spaceId" = $1 ORDER BY "id"`,
       [spaceId],
     );
     const bots = await client.query(
-      `SELECT "id", "sectionId" FROM "bots" WHERE "spaceId" = $1 ORDER BY "id"`,
+      `SELECT "id", "spaceId", "userId", "sectionId", "archivedAt", "updatedAt"
+       FROM "bots" WHERE "spaceId" = $1 ORDER BY "id"`,
       [spaceId],
     );
     const groups = await client.query(
-      `SELECT "id", "sectionId" FROM "chat_groups" WHERE "spaceId" = $1 ORDER BY "id"`,
+      `SELECT "id", "spaceId", "userId", "sectionId", "archivedAt", "updatedAt"
+       FROM "chat_groups" WHERE "spaceId" = $1 ORDER BY "id"`,
       [spaceId],
     );
     return { sections: sections.rows, bots: bots.rows, groups: groups.rows };

@@ -122,6 +122,7 @@ async function startRust({ internal, database }) {
   env.RAKAZO_API_LISTEN = "127.0.0.1:0";
   env.RAKAZO_API_INTERNAL_URL = internal;
   env.RAKAZO_AUTH_SIDECAR_TOKEN = TOKEN;
+  env.RAKAZO_NOTIFICATIONS_TOKEN = "synthetic-notifications-token-0123456789";
   env.WEB_ORIGIN = ORIGIN;
   env.MAX_UPLOAD_SIZE_MB = "10";
   env.RAKAZO_API_DB_POOL_MAX = "4";
@@ -891,6 +892,38 @@ const CASES = [
     expectedName: "x\uFFFD",
   },
   {
+    // Node's no-op comparison uses the raw surrogate, so a stored U+FFFD never matches it. The
+    // conflict lookup encodes the raw name as U+FFFD and finds the other section.
+    name: "update-lone-surrogate-conflict",
+    route: UPDATE_ROUTE,
+    seed: async (prisma, ids) => {
+      await prisma.botSection.update({
+        where: { id: ids.sectionBeta },
+        data: { userId: ids.other.id, name: "\uFFFD" },
+      });
+      await prisma.botSection.update({
+        where: { id: ids.sectionGamma },
+        data: { name: "\uFFFD" },
+      });
+    },
+    input: (ids) => ({ sectionId: ids.sectionGamma, name: "\uD800" }),
+  },
+  {
+    // With no other U+FFFD section, the same raw input takes the lock and updates, bumping
+    // updatedAt; it is not the stored-name no-op.
+    name: "update-lone-surrogate-replaces",
+    route: UPDATE_ROUTE,
+    seed: async (prisma, ids) => {
+      await prisma.botSection.update({
+        where: { id: ids.sectionGamma },
+        data: { name: "\uFFFD" },
+      });
+    },
+    input: (ids) => ({ sectionId: ids.sectionGamma, name: "\uD800" }),
+    updated: true,
+    expectedName: "\uFFFD",
+  },
+  {
     name: "remove-filed",
     route: REMOVE_ROUTE,
     seed: async (prisma, ids) => {
@@ -1262,17 +1295,6 @@ test("botSections waits on Node's Space advisory lock and section row lock", {
     created.pop();
   }
 
-  async function assertPending(promise, label) {
-    const result = await Promise.race([
-      promise.then(
-        () => "answered",
-        () => "answered",
-      ),
-      new Promise((resolve) => setTimeout(() => resolve("pending"), 400)),
-    ]);
-    assert.equal(result, "pending", `${label} answered while the lock was held`);
-  }
-
   t.after(async () => {
     try {
       for (const connection of clients) await connection.end().catch(() => undefined);
@@ -1287,7 +1309,9 @@ test("botSections waits on Node's Space advisory lock and section row lock", {
     }
   });
 
-  // A create and a rename wait on the Space advisory lock.
+  // A create and a rename wait on the Space advisory lock. The database reports the wait through
+  // pg_blocking_pids before the test releases the holder, so a request that has not reached the
+  // database cannot pass.
   for (const [label, implementation] of [
     ["Node", "node"],
     ["Rust", "rust"],
@@ -1297,6 +1321,8 @@ test("botSections waits on Node's Space advisory lock and section row lock", {
     const actor = actorFor(ids.owner, ids.spaceA);
     stub.set(actor);
     const holder = await client();
+    const observer = await client();
+    const holderPid = (await holder.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
     await holder.query("BEGIN");
     await holder.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [ids.spaceA]);
 
@@ -1305,7 +1331,7 @@ test("botSections waits on Node's Space advisory lock and section row lock", {
       implementation === "node"
         ? runNode(prisma, actor, CREATE_ROUTE, { input: createInput })
         : request(rust.url, CREATE_ROUTE, { input: createInput });
-    await assertPending(create, `${label} create`);
+    await waitForBlockedQuery(observer, "%pg_advisory_xact_lock%", [holderPid]);
     await holder.query("ROLLBACK");
     const createdReply = await create;
     assert.equal(createdReply.status, 200, `${label} create status`);
@@ -1317,7 +1343,7 @@ test("botSections waits on Node's Space advisory lock and section row lock", {
       implementation === "node"
         ? runNode(prisma, actor, UPDATE_ROUTE, { input: renameInput })
         : request(rust.url, UPDATE_ROUTE, { input: renameInput });
-    await assertPending(rename, `${label} rename`);
+    await waitForBlockedQuery(observer, "%pg_advisory_xact_lock%", [holderPid]);
     await holder.query("ROLLBACK");
     const renamed = await rename;
     assert.equal(renamed.status, 200, `${label} rename status`);

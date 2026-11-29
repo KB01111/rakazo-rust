@@ -21,7 +21,7 @@ Dates are Prisma/JS ISO strings: millisecond precision, `YYYY-MM-DDTHH:mm:ss.sss
 - After a committed `create`, `update` (including a same-name no-op), or `remove` (not `list`), Rust calls Node's private `POST /internal/notifications/roster` with the actor's Space, so the same `{spaceIds:[...]}` roster signal Node's authed middleware publishes still reaches `notifications.subscribe`. The call is bounded (2 seconds), happens after the commit, and never fails or rolls back the write. It sends only the dedicated token and a JSON body, and logs neither.
 - Any error rolls back every write in the transaction. Every operation is tenant-scoped: transaction-local `app.space_id`/`app.user_id` with the bypass off. `bot_sections` and `chat_groups` have no row-level-security policies, and `bots` is read and written under its tenant policy, so no system context or bypass key is used, matching Node's `runAsTenant`.
 - Stored names pass Node's write sanitization for name-like fields: NUL becomes U+FFFD and the bidirectional controls `stripDirectionalControls` names are removed. Lookups by name use the raw trimmed input, as Prisma filters are not sanitized.
-- A lone-surrogate JSON escape (`"\ud800"`) is accepted, not rejected as malformed: Node's `JSON.parse` keeps it and its UTF-8 database encoding turns it into U+FFFD, so the shared oRPC body decoder repairs unpaired escapes to U+FFFD before parsing. A valid surrogate pair is untouched.
+- A lone-surrogate JSON escape (`"\ud800"`) is accepted, not rejected as malformed: Node's `JSON.parse` keeps it and its UTF-8 database encoding turns it into U+FFFD, so the shared oRPC body decoder repairs unpaired escapes to U+FFFD before parsing. A valid surrogate pair is untouched. The update route also records whether the input `name` was repaired: Node's same-name no-op compares the raw in-memory string, so a repaired name can never match a stored U+FFFD and must take the lock and the conflict lookup. The repaired name is used for the conflict lookup and the write, matching Node's driver.
 
 ## Validation parity
 
@@ -38,14 +38,16 @@ Match Node's exact status/body for:
 - 404 `IsolationError` for a missing/invisible/stranger target or section; Node's message is `Resource not found`, not the availability routes' `Not Found`.
 - 409 space-deletion-in-progress and `BotSectionNameConflictError` ("Section name already used").
 - Validation 400 envelopes, including the refinement's `code`/`message`/`path` key order.
-- The private roster endpoint is Node's guarded bridge: a non-POST, wrong or missing token, forwarded/browser request, or non-private peer is the same empty 404; a malformed `{spaceIds}` body is 400; a publish failure is a sanitized 500. It mounts only when `RAKAZO_NOTIFICATIONS_TOKEN` (32+ characters) is set, and the topology passes that token to `api` and `api-health`; production Compose does not.
+- The private roster endpoint is Node's guarded bridge: a non-POST, wrong or missing token, forwarded/browser request, or non-private peer is the same empty 404; a malformed `{spaceIds}` body is 400; a publish failure is a sanitized 500. The guard runs before a dedicated 64 KiB body limit, so an unauthorized oversized body is still the empty 404 and an authorized one is a 413 with the auth routes' envelope. It mounts only when `RAKAZO_NOTIFICATIONS_TOKEN` (32+ characters) is set, and the topology passes that token to `api` and `api-health`; production Compose does not.
+- The bot-section routes mount only when **both** `RAKAZO_AUTH_SIDECAR_TOKEN` and `RAKAZO_NOTIFICATIONS_TOKEN` are configured. Other auth routes still mount with the auth token alone; a self-host with only that token leaves bot sections off rather than restoring the stale-sidebar bug.
 
 ## Tests
 
 ### Route/unit
 
 - Stub sidecar: exact success bytes and field order, empty list, conflicts, 404s, 409s, validation, headers, path/method 404, no session-level settings leak.
-- Roster signal: create, rename, same-name rename, and remove publish exactly once with the actor's Space after success; list and refused writes publish nothing. The Rust client sends only the dedicated token and `{"spaceIds":[...]}`, and an unreachable Node never fails the caller. Node's route tests pin the guard's empty 404s, the body rules, and the publish call.
+- Roster signal: create, rename, same-name rename, and remove publish exactly once with the actor's Space after success; list and refused writes publish nothing. The Rust client sends only the dedicated token and `{"spaceIds":[...]}`, and an unreachable Node never fails the caller. Node's route tests pin the guard's empty 404s, the 64 KiB limit after the guard, the body rules, and the publish call. Rust mounts these routes only with both tokens; only the auth token leaves bot sections 404 while presets and availability still serve.
+- The update route carries whether the input name was repaired, so a raw lone surrogate never matches a stored U+FFFD as the same-name no-op.
 
 ### Real PostgreSQL parity
 
@@ -53,14 +55,14 @@ Match Node's exact status/body for:
 
 - Separate fresh states for Node and Rust; two users and spaces; bots and groups (including archived and another user's); sections with positions and timestamps; exact-name conflicts; case-variant names allowed; target moves; removing a section releases bots/groups; stranger/non-member/deleting-space refusals.
 - Compare every response as the raw body string after replacing only generated ids and runtime timestamps, so field order, escaping, and every other byte are proven, and compare every affected row (`bot_sections`, `bots.sectionId`, `chat_groups.sectionId`, counts).
-- Cover the 60-code-point boundary (astral and ASCII), a leading BOM, NEL, empty names, unknown keys, duplicate names, update same-name, a non-member actor, and a lone-surrogate JSON escape in both create and update (Node stores U+FFFD; Rust matches).
-- Prove the Space advisory-lock waits for create and rename and the section row-lock wait for a remove and a move using `pg_blocking_pids`, then let both complete.
+- Cover the 60-code-point boundary (astral and ASCII), a leading BOM, NEL, empty names, unknown keys, duplicate names, update same-name, a non-member actor, and lone-surrogate JSON escapes in create and update (Node stores U+FFFD; Rust matches), including a raw lone-surrogate update that conflicts with another U+FFFD section (409) and one with no conflict (200, updatedAt bumped).
+- Prove the Space advisory-lock waits for create and rename and the section row-lock waits for a remove and a move using `pg_blocking_pids` before releasing the holder, then let both complete.
 - Skip without a local DB; never touch a non-local one.
 
 ### Topology
 
 - Add exact edge routes for list/create/update/remove; all other methods/paths stay Node.
-- After signup, create a section and move a bot with Rust, then read with Node; create with Node, then list/update with Rust; remove with each side and assert the response counts and the released rows; update conflict 409 and missing 404 leave every row in the Space unchanged; 401/403; fallbacks (GET, OPTIONS, PUT, trailing slash, query, mixed-case, encoded) with Node's `x-voice-id` marker.
+- After signup, create a section and move a bot with Rust, then read with Node; create with Node, then list/update with Rust; remove with each side and assert the response counts and the released rows; update conflict 409 and missing 404 leave every row in the Space unchanged (including ownership, name, position, and `updatedAt`); 401/403; fallbacks (GET, OPTIONS, PUT, trailing slash, query, mixed-case, encoded) with Node's `x-voice-id` marker.
 - Subscribe to `notifications.subscribe` and assert a new `roster` frame arrives after each Rust create, rename, same-name rename, and remove, and after a Node create as the control. The signal is not synthesized.
 - Preserve every existing proof step; keep the artifact public-safe (no emails, user/space/section IDs, cookie names/values, tokens, bodies, or long hex).
 
@@ -91,11 +93,11 @@ No production Compose, Caddy, deploy, health-check, updater, or traffic change. 
 
 Implemented on 2026-11-29 on `rust-migration`, then corrected for review on the same day.
 
-- `rust/api/src/bot_sections.rs` owns the four exact routes and shares the sidecar verifier, `rpc` decorator/refusals, body ceiling, SQLx pool, and tenant-local settings. It adds no system context and no bypass key. `rust/api/src/roster.rs` publishes Node's roster signal through the guarded private endpoint after a committed write.
-- `rust/api/src/rpc.rs` repairs unpaired surrogate escapes to U+FFFD before parsing, matching Node's database encoding, and keeps Zod's per-variant issue key order.
+- `rust/api/src/bot_sections.rs` owns the four exact routes and shares the sidecar verifier, `rpc` decorator/refusals, body ceiling, SQLx pool, and tenant-local settings. It adds no system context and no bypass key. `rust/api/src/roster.rs` publishes Node's roster signal through the guarded private endpoint after a committed write. The routes mount only when both `RAKAZO_AUTH_SIDECAR_TOKEN` and `RAKAZO_NOTIFICATIONS_TOKEN` are set.
+- `rust/api/src/rpc.rs` repairs unpaired surrogate escapes to U+FFFD before parsing, matching Node's database encoding, and keeps Zod's per-variant issue key order. The update route records whether the input name was repaired, so a raw lone surrogate never matches a stored U+FFFD as the same-name no-op; the repaired name is used for the conflict lookup and write.
 - `rust/edge/src/config.rs` and `infra/compose/edge-topology.toml` accept only the four exact `POST` targets; every other form stays on Node.
-- `apps/api/src/notifications/roster-route.ts` adds the token-guarded, private-peer `POST /internal/notifications/roster`, mounted only when `RAKAZO_NOTIFICATIONS_TOKEN` is set. `RAKAZO_NOTIFICATIONS_TOKEN` is validated at Node boot and in Rust, passed only to `api` and `api-health` in the topology, and absent from production Compose.
-- Tests: 43 API unit tests, 17 bot-section HTTP tests, 14 config tests, 5 roster-bridge tests, 4 bot-section PostgreSQL tests, and 103 edge tests pass on Windows. The parity script passes 2/2 against a disposable PostgreSQL 18 with all 333 migrations, comparing raw bodies for 41 cases after normalizing only generated ids and runtime timestamps, plus validation, both outage paths, the lone-surrogate case, and `pg_blocking_pids` proof of both lock waits.
-- Topology: `pnpm test:edge-topology` and `pnpm test:edge-topology --skip-build --report rust/edge/report/topology-proof.json` pass with `"ok": true`; the new `botSections` step proves both write directions, counts, refusals, Node ownership of every fallback, and a real `roster` frame after each Rust write and a Node control write. Every prior step is unchanged.
+- `apps/api/src/notifications/roster-route.ts` adds the token-guarded, private-peer `POST /internal/notifications/roster`, mounted only when `RAKAZO_NOTIFICATIONS_TOKEN` is set. The guard runs before a dedicated 64 KiB body limit. `RAKAZO_NOTIFICATIONS_TOKEN` is validated at Node boot and in Rust, passed only to `api` and `api-health` in the topology, and absent from production Compose.
+- Tests: 45 API unit tests, 19 bot-section HTTP tests, 15 config tests, 5 roster-bridge tests, 4 bot-section PostgreSQL tests, and 103 edge tests pass on Windows. The parity script passes 2/2 against a disposable PostgreSQL 18 with all 333 migrations, comparing raw bodies for 43 cases after normalizing only generated ids and runtime timestamps, plus validation, both outage paths, the lone-surrogate cases, and `pg_blocking_pids` proof of the Space advisory-lock and section row-lock waits.
+- Topology: `pnpm test:edge-topology` and `pnpm test:edge-topology --skip-build --report rust/edge/report/topology-proof.json` pass with `"ok": true`; the new `botSections` step proves both write directions, counts, refusals with every Space row unchanged, Node ownership of every fallback, and a real `roster` frame after each Rust write and a Node control write. Every prior step is unchanged.
 - CI: both `test-suites.yml` copies run the parity script and `bot_sections_postgres` in `rust-api-postgres`.
-- Known difference: none for the lone surrogate; it now matches Node's 200 with U+FFFD.
+- Known difference: none for the lone surrogate; it now matches Node's behavior for both create and update.
