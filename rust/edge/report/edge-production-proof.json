@@ -1,0 +1,1206 @@
+{
+  "proof": "rust-edge-production-gate",
+  "ok": true,
+  "date": "2026-11-29",
+  "previewOrigin": "http://127.0.0.1:3201",
+  "previewPort": 3201,
+  "stack": [
+    "infra/compose/docker-compose.topology.yml",
+    "infra/compose/docker-compose.edge-production-preview.yml"
+  ],
+  "caddyfile": "infra/compose/Caddyfile.edge",
+  "routes": "infra/compose/edge-prod.toml",
+  "gate": {
+    "rust": {
+      "summary": {
+        "checks": 35,
+        "passed": 35,
+        "failed": 0
+      },
+      "rows": [
+        {
+          "check": "GET /health",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "HEAD /health",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "HEAD /api/v1/integration-claims",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets (untrusted Origin)",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items (untrusted Origin)",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set (untrusted Origin)",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace (untrusted Origin)",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /health?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /HEALTH",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /%68ealth",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /API/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration%2Dclaims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /%61pi/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "OPTIONS /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 204,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /RPC/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/source%50resets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/availability/items",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/SET",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/availability/set",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/CHOOSEFORSPACE?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /internal/* (denied publicly)",
+          "expectedOwner": "denied",
+          "owner": "denied",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        }
+      ]
+    },
+    "fallback": {
+      "summary": {
+        "checks": 35,
+        "passed": 35,
+        "failed": 0
+      },
+      "rows": [
+        {
+          "check": "GET /health",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "HEAD /health",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "HEAD /api/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets (untrusted Origin)",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items (untrusted Origin)",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set (untrusted Origin)",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace (untrusted Origin)",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /health?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /HEALTH",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /%68ealth",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /API/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration%2Dclaims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /%61pi/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "OPTIONS /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 204,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /RPC/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/source%50resets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/availability/items",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/SET",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/availability/set",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/CHOOSEFORSPACE?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /internal/* (denied publicly)",
+          "expectedOwner": "denied",
+          "owner": "denied",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        }
+      ]
+    },
+    "restored": {
+      "summary": {
+        "checks": 35,
+        "passed": 35,
+        "failed": 0
+      },
+      "rows": [
+        {
+          "check": "GET /health",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "HEAD /health",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "HEAD /api/v1/integration-claims",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets (untrusted Origin)",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items (untrusted Origin)",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set (untrusted Origin)",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace (untrusted Origin)",
+          "expectedOwner": "rust",
+          "owner": "rust",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /health?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /HEALTH",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /%68ealth",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /API/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration%2Dclaims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /%61pi/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "OPTIONS /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 204,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /RPC/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/source%50resets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/availability/items",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/SET",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/availability/set",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/CHOOSEFORSPACE?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /internal/* (denied publicly)",
+          "expectedOwner": "denied",
+          "owner": "denied",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        }
+      ]
+    },
+    "rollback": {
+      "summary": {
+        "checks": 35,
+        "passed": 35,
+        "failed": 0
+      },
+      "rows": [
+        {
+          "check": "GET /health",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "HEAD /health",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "HEAD /api/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets (untrusted Origin)",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items (untrusted Origin)",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set (untrusted Origin)",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace (untrusted Origin)",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 403,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /health?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /HEALTH",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /%68ealth",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration-claims?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /API/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /api/v1/integration%2Dclaims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /%61pi/v1/integration-claims",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 200,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "OPTIONS /rpc/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 204,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/sourcePresets?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /RPC/capabilities/sourcePresets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/capabilities/source%50resets",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/availability/items",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/items?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/SET",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /rpc/availability/set",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 405,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/set?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/chooseForSpace/",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 401,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "POST /rpc/availability/CHOOSEFORSPACE?x=1",
+          "expectedOwner": "node",
+          "owner": "node",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        },
+        {
+          "check": "GET /internal/* (denied publicly)",
+          "expectedOwner": "denied",
+          "owner": "denied",
+          "status": 404,
+          "ok": true,
+          "problems": []
+        }
+      ]
+    }
+  },
+  "fallback": {
+    "edgeStopped": true,
+    "exactTargetsOwnedByNode": true,
+    "caddyUpstreamOrder": [
+      "edge:3100",
+      "api:3100"
+    ],
+    "mechanism": "lb_policy first, lb_retries 2, lb_try_duration 5s, fail_duration 2s"
+  },
+  "rollback": {
+    "config": "infra/compose/edge-prod-off.toml",
+    "selector": "EDGE_PRODUCTION_ROUTES in the preview; RAKAZO_EDGE_ROUTES in production",
+    "edgeRecreated": true,
+    "edgeImageUnchanged": true,
+    "caddyContainerUnchanged": true,
+    "caddyfileUnchanged": true,
+    "exactTargetsOwnedByNode": true
+  },
+  "accessLog": {
+    "classes": [
+      "Authorization",
+      "Proxy-Authorization",
+      "Cookie",
+      "Referer",
+      "Set-Cookie",
+      "Location"
+    ],
+    "tokenUriRedacted": true,
+    "canariesAbsent": true
+  },
+  "limits": {
+    "edgeReplicas": 1,
+    "trustedProxyCacheSeconds": 30,
+    "readyOwner": "web"
+  }
+}

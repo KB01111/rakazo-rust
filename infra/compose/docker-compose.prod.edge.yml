@@ -1,0 +1,143 @@
+# Opt-in production edge overlay. Layer it after docker-compose.prod.yml only when enabling the
+# proven Rust routes:
+#
+#   RAKAZO_AUTH_SIDECAR_TOKEN=<32-plus random characters> \
+#     docker compose --env-file .env \
+#       -f infra/compose/docker-compose.prod.yml \
+#       -f infra/compose/docker-compose.prod.edge.yml \
+#       up -d --build --wait --pull never
+#
+# The base production stack and Caddyfile.prod stay the default and are not changed by this file.
+# Caddy keeps the same site block, TLS, security headers, access-log redaction, compression, and
+# web fallback; only its Caddyfile mount changes to Caddyfile.edge. The edge is one stateless
+# replica, publishes no port, and falls back to Node only when Caddy cannot reach it.
+#
+# The edge and api-health images are not in the application image. Until a release publishes them,
+# this overlay's build targets build both from the checkout. Pin RAKAZO_EDGE_IMAGE_TAG and
+# RAKAZO_API_HEALTH_IMAGE_TAG once they are published.
+#
+# Rollback by removing this file from the Compose invocation and recreating Caddy only:
+#   docker compose --env-file .env -f infra/compose/docker-compose.prod.yml \
+#     up -d --no-deps --force-recreate caddy
+# Or keep Caddy on Caddyfile.edge and turn every edge route off (edge-prod-off.toml, below).
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  api-health:
+    image: ${RAKAZO_API_HEALTH_IMAGE:-ghcr.io/elie222/rakazo/api-health}:${RAKAZO_API_HEALTH_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile
+      target: api-health
+    restart: unless-stopped
+    logging: *logging
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    user: "65532:65532"
+    pids_limit: 64
+    mem_limit: ${RAKAZO_API_HEALTH_MEMORY_LIMIT:-128m}
+    environment:
+      RAKAZO_API_LISTEN: 0.0.0.0:3110
+      DATABASE_URL: postgres://rakazo_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}
+      RAKAZO_API_INTERNAL_URL: http://api:3100
+      RAKAZO_API_DB_POOL_MAX: "2"
+      # Required for the authenticated Rust routes. The Node sidecar route mounts only when the
+      # API receives the same value, so the overlay sets both.
+      RAKAZO_AUTH_SIDECAR_TOKEN: ${RAKAZO_AUTH_SIDECAR_TOKEN:?Set RAKAZO_AUTH_SIDECAR_TOKEN in .env}
+      WEB_ORIGIN: ${WEB_ORIGIN:?Set WEB_ORIGIN in .env}
+      # Keep Node's 413 label identical when an operator changes the upload limit.
+      MAX_UPLOAD_SIZE_MB:
+    networks:
+      - app
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/3110
+          printf "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3
+          IFS= read -r line <&3
+          case "$$line" in *" 200 "*) exit 0 ;; *) exit 1 ;; esac'
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  edge:
+    image: ${RAKAZO_EDGE_IMAGE:-ghcr.io/elie222/rakazo/edge}:${RAKAZO_EDGE_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile
+      target: edge
+    restart: unless-stopped
+    logging: *logging
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    user: "65532:65532"
+    pids_limit: 64
+    mem_limit: ${RAKAZO_EDGE_MEMORY_LIMIT:-128m}
+    environment:
+      RAKAZO_EDGE_LISTEN: 0.0.0.0:3100
+      RAKAZO_EDGE_UPSTREAM: http://api:3100
+      RAKAZO_EDGE_CLIENT_IP_HEADER: x-forwarded-for
+      # Set RAKAZO_EDGE_ROUTES=/etc/rakazo/edge-prod-off.toml on the command line for the one-config
+      # rollback; dropping it restores the live table.
+      RAKAZO_EDGE_ROUTES: ${RAKAZO_EDGE_ROUTES:-/etc/rakazo/edge-prod.toml}
+    volumes:
+      - ./edge-prod.toml:/etc/rakazo/edge-prod.toml:ro
+      - ./edge-prod-off.toml:/etc/rakazo/edge-prod-off.toml:ro
+    networks:
+      - app
+    depends_on:
+      api:
+        condition: service_healthy
+      api-health:
+        condition: service_healthy
+    healthcheck:
+      # Any HTTP answer proves the listener and router are up. It deliberately does not require
+      # api-health, so a Rust upstream outage stays a 502 from a live edge instead of restarting it.
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/3100
+          printf "GET /internal/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3
+          IFS= read -r line <&3
+          case "$$line" in *" 404 "*) exit 0 ;; *) exit 1 ;; esac'
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  api:
+    environment:
+      # The overlay enables the guarded Node session sidecar and trusts the two hops Caddy and the
+      # edge add. Both values are required for the exact Rust routes to answer as Node does.
+      RAKAZO_AUTH_SIDECAR_TOKEN: ${RAKAZO_AUTH_SIDECAR_TOKEN:?Set RAKAZO_AUTH_SIDECAR_TOKEN in .env}
+      TRUSTED_PROXIES: caddy,edge
+
+  caddy:
+    # Replace the base Caddyfile mount, keeping the sole Caddyfile the site block reads. The
+    # `!override` tag needs Compose 2.24.4 or newer; the data and config volumes stay mounted.
+    volumes: !override
+      - ${EDGE_CADDYFILE_PATH:-./Caddyfile.edge}:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      edge:
+        condition: service_started

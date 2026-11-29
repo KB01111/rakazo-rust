@@ -33,6 +33,7 @@
     "test:topology": "tsx packages/testkit/src/cli/topology.ts",
     "test:edge-topology": "tsx packages/testkit/src/cli/edge-topology.ts",
     "test:edge-preview": "tsx packages/testkit/src/cli/edge-preview.ts",
+    "test:edge-production": "tsx packages/testkit/src/cli/edge-production.ts",
     "test:canary": "tsx packages/testkit/src/cli/canary.ts",
     "test:pi": "vitest run packages/testkit/src/model-emulator.test.ts packages/testkit/src/runtime/pi-offline.test.ts",
     "test:evals": "tsx packages/testkit/src/cli/evals.ts",

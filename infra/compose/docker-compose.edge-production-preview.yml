@@ -1,0 +1,60 @@
+# Disposable preview overlay for the opt-in production edge cutover. Apply it on top of
+# docker-compose.topology.yml; production Compose and Caddyfile.prod stay untouched.
+#
+# This overlay runs the production Caddyfile.edge and edge-prod.toml without TLS. The API trusts
+# exactly the two hops this stack adds (`caddy-edge` then `edge`), and the browser origin is the
+# preview listener's published port. `caddy-edge` listens on plain :8080 because TLS/ACME is
+# Caddy's proven production surface, not the new risk this proof measures.
+#
+# The proof harness (pnpm test:edge-production) always tears the stack down.
+
+services:
+  api:
+    environment:
+      BETTER_AUTH_URL: http://127.0.0.1:${EDGE_PRODUCTION_PORT:-3201}
+      WEB_ORIGIN: http://127.0.0.1:${EDGE_PRODUCTION_PORT:-3201}
+      TRUSTED_PROXIES: caddy-edge,edge
+
+  api-health:
+    environment:
+      WEB_ORIGIN: http://127.0.0.1:${EDGE_PRODUCTION_PORT:-3201}
+  web:
+    environment:
+      # The production web server allows its public hostname. In this preview the public listener
+      # is reachable as caddy-edge, so the web host check must allow that name too.
+      RAKAZO_ALLOWED_HOSTS: caddy-edge
+
+  edge:
+    environment:
+      RAKAZO_EDGE_ROUTES: ${EDGE_PRODUCTION_ROUTES:-/etc/rakazo/edge-prod.toml}
+    volumes:
+      - ./edge-prod.toml:/etc/rakazo/edge-prod.toml:ro
+      - ./edge-prod-off.toml:/etc/rakazo/edge-prod-off.toml:ro
+
+  caddy-edge:
+    image: ${CADDY_IMAGE:-caddy:2@sha256:df7f1c2fb114453b951de51a98efc010db1655a92c2e86be6706714e2417a78d}
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    environment:
+      # A bare port keeps this listener on plain HTTP with no host matcher and no ACME.
+      RAKAZO_HOST: ":8080"
+      # Go listens with multipath TCP by default, which widens the kernel attack surface.
+      GODEBUG: multipathtcp=0
+    ports:
+      - "127.0.0.1:${EDGE_PRODUCTION_PORT:-3201}:8080"
+    volumes:
+      - ./Caddyfile.edge:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      - /tmp
+    depends_on:
+      edge:
+        condition: service_started
+      web:
+        condition: service_started

@@ -132,6 +132,153 @@ header: `Caddyfile.cloudflare.example` does this with Cloudflare's ranges and `C
 For another CDN, copy that file and change the ranges and the header. If you copied the Cloudflare
 example before this change, copy it again.
 
+## Optional Rust edge for six routes
+
+The default production stack sends every API and web request to Node. The opt-in
+`docker-compose.prod.edge.yml` overlay moves only these exact raw targets to the Rust edge:
+
+- `GET`/`HEAD` `/health`
+- `GET`/`HEAD` `/api/v1/integration-claims`
+- `POST` `/rpc/capabilities/sourcePresets`
+- `POST` `/rpc/availability/items`
+- `POST` `/rpc/availability/set`
+- `POST` `/rpc/availability/chooseForSpace`
+
+Every other method, query string, trailing slash, encoded path, mixed-case path, and `/internal/*`
+stays Node or web exactly as today. `/ready` stays on web, as today. The base Compose file and
+`Caddyfile.prod` are unchanged, and this repository never enables the overlay by itself.
+
+The overlay needs a dedicated `RAKAZO_AUTH_SIDECAR_TOKEN` (32 or more random characters) that is
+different from `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, `SANDBOX_SUPERVISOR_TOKEN`,
+`SCREEN_PROXY_SECRET`, and `RAKAZO_UPDATER_TOKEN`. It also needs Compose 2.24.4 or newer, because
+the overlay uses the `!override` tag to replace Caddy's mounted Caddyfile without dropping its data
+volumes.
+
+The edge and the health/claims/RPC service are separate images. The application image does not
+contain them, and a release does not publish them yet. The overlay builds both from the checkout by
+default, with `RAKAZO_EDGE_IMAGE_TAG=local` and `RAKAZO_API_HEALTH_IMAGE_TAG=local`. If you publish
+them, pin the two tags in `.env`; `RAKAZO_IMAGE_TAG` does not cover them.
+
+1. Set the token and, if you have published them, the two image tags:
+
+```env
+RAKAZO_AUTH_SIDECAR_TOKEN=replace-with-32-plus-random-characters
+RAKAZO_EDGE_IMAGE_TAG=local
+RAKAZO_API_HEALTH_IMAGE_TAG=local
+```
+
+2. Build and start the API with the sidecar, then the two new services. Caddy stays on its current
+   Caddyfile during this step, so no production traffic moves yet:
+
+```bash
+docker compose --env-file .env \
+  -f infra/compose/docker-compose.prod.yml \
+  -f infra/compose/docker-compose.prod.edge.yml \
+  up -d --build api api-health edge
+docker compose --env-file .env \
+  -f infra/compose/docker-compose.prod.yml \
+  -f infra/compose/docker-compose.prod.edge.yml \
+  ps api-health edge
+```
+
+3. Switch only Caddy to `Caddyfile.edge`. The edge is the first upstream for the six exact targets,
+   and Caddy retries `api:3100` only when the edge refuses the connection:
+
+```bash
+docker compose --env-file .env \
+  -f infra/compose/docker-compose.prod.yml \
+  -f infra/compose/docker-compose.prod.edge.yml \
+  up -d --no-deps --force-recreate caddy
+```
+
+4. Run the deploy gate. It compares the public Caddy answer with the direct Node answer for every
+   exact target and fallback form, checks the Rust ownership marker, `/internal/*`, and
+   the untrusted-Origin refusal. It needs no user session. Run it from the API container so the
+   direct Node check is loopback and the public request uses the real hostname:
+
+```bash
+docker compose --env-file .env \
+  -f infra/compose/docker-compose.prod.yml \
+  -f infra/compose/docker-compose.prod.edge.yml \
+  exec -T api env \
+    EDGE_GATE_PUBLIC_URL=https://app.example.com \
+    EDGE_GATE_NODE_URL=http://127.0.0.1:3100 \
+    EDGE_GATE_ORIGIN=https://app.example.com \
+    node /app/scripts/deploy/edge-production-gate.mjs
+```
+
+A nonzero exit means roll back. Set `EDGE_GATE_EXPECTED_BUILD` to the deployed web build to pin it.
+If the API container cannot reach its own public hostname (a host without NAT hairpin), run the
+same command on the host and point `EDGE_GATE_NODE_URL` at a temporary loopback tunnel to the API.
+
+5. Prove the stopped-edge fallback once in production before trusting it. Stop the edge, run the
+   same gate with `EDGE_GATE_EXPECT=node`, and start the edge again:
+
+```bash
+docker compose --env-file .env \
+  -f infra/compose/docker-compose.prod.yml \
+  -f infra/compose/docker-compose.prod.edge.yml \
+  stop edge
+# Run the gate from step 4 with EDGE_GATE_EXPECT=node.
+docker compose --env-file .env \
+  -f infra/compose/docker-compose.prod.yml \
+  -f infra/compose/docker-compose.prod.edge.yml \
+  start edge
+```
+
+The default gate mode must pass again after the edge is healthy.
+
+### Rollback
+
+Both rollbacks need no image rebuild, database migration, or data change.
+
+- Return Caddy to `Caddyfile.prod` and recreate only Caddy:
+
+```bash
+docker compose --env-file .env -f infra/compose/docker-compose.prod.yml \
+  up -d --no-deps --force-recreate caddy
+```
+
+The edge and `api-health` may keep running; they receive no traffic. The API keeps the sidecar
+token and `TRUSTED_PROXIES=caddy,edge`, which is harmless while Caddy points at `Caddyfile.prod`.
+
+- Keep Caddy on `Caddyfile.edge` and turn every edge route off with
+  `infra/compose/edge-prod-off.toml`. Caddy still sends the exact targets to the edge, and the edge
+  forwards them to Node:
+
+```bash
+RAKAZO_EDGE_ROUTES=/etc/rakazo/edge-prod-off.toml \
+  docker compose --env-file .env \
+    -f infra/compose/docker-compose.prod.yml \
+    -f infra/compose/docker-compose.prod.edge.yml \
+    up -d --no-deps --force-recreate edge
+```
+
+Drop `RAKAZO_EDGE_ROUTES` and recreate the edge to restore the live table. The preview gate
+rehearses this switch with the same file.
+
+### Limits and caveats
+
+- One edge replica. The edge is stateless, but Caddy resolves the `edge` service name to one
+  address. A second replica needs a load balancer and every edge address in `TRUSTED_PROXIES`.
+  Do not use `docker compose up --scale edge=2`.
+- The API resolves `caddy` and `edge` once and refreshes those hostnames every 30 seconds. After
+  the first enable, or after an edge recreate that changes its address, wait 30 seconds or restart
+  the API so client addresses keep the edge as a trusted hop. Responses stay correct during the
+  window; only forwarded client identity can be attributed to the edge.
+- `/ready` stays on web, as `Caddyfile.prod` sends it today, because per-replica readiness is
+  unresolved. The Rust service's own readiness still asks Node for `degraded`.
+- The overlay keeps the production TLS setup, security headers, access-log redaction, compression,
+  and the web fallback. It adds no vendor-specific authentication. The Node session sidecar is the
+  only auth authority.
+- Watch `edge` and `api-health` like the API. The edge returns 502 for a Rust upstream outage while
+  it is live, and Caddy does not retry a live edge's 5xx on another upstream.
+
+The disposable proof is `pnpm test:edge-production`. It starts the topology stack plus
+`docker-compose.edge-production-preview.yml` on port 3201, runs the same gate through
+`Caddyfile.edge`, stops the edge to prove the Node fallback, restarts it, checks the access-log
+canaries, and writes `rust/edge/report/edge-production-proof.json` with `--report`.
+
 ## Firewall changes
 
 Host hardening preserves existing firewall rules and installs `firewall-change.sh` as

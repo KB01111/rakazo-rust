@@ -1,0 +1,22 @@
+# One-config rollback for the opt-in production edge overlay. Every route is off, so the edge
+# forwards everything to Node while keeping the same upstream names as edge-prod.toml. Caddy keeps
+# its Caddyfile.edge. Select it by recreating only the edge with:
+#   RAKAZO_EDGE_ROUTES=/etc/rakazo/edge-prod-off.toml \
+#     docker compose --env-file .env \
+#       -f infra/compose/docker-compose.prod.yml \
+#       -f infra/compose/docker-compose.prod.edge.yml \
+#       up -d --no-deps --force-recreate edge
+# Restore by dropping RAKAZO_EDGE_ROUTES and recreating the edge the same way.
+
+[upstreams]
+node = "http://api:3100"
+health = "http://api-health:3110"
+
+[routes]
+"GET /health" = "off"
+"GET /ready" = "off"
+"GET /api/v1/integration-claims" = "off"
+"POST /rpc/capabilities/sourcePresets" = "off"
+"POST /rpc/availability/items" = "off"
+"POST /rpc/availability/set" = "off"
+"POST /rpc/availability/chooseForSpace" = "off"
