@@ -4,6 +4,7 @@
 // are compared byte for byte. The report carries booleans, counts, and labels only: no ids, match
 // values chosen by a person, cookies, or bodies.
 import { createRequire } from "node:module";
+import { networkInterfaces } from "node:os";
 import { withSystemClient } from "./topology-availability.mjs";
 
 const LIST_PATH = "/rpc/approvalRules/list";
@@ -80,6 +81,44 @@ export async function readApprovalRuleRows({ databaseUrl, userId, spaceIds }) {
       [spaceIds],
     );
     return { account: account.rows, space: space.rows };
+  });
+}
+
+/**
+ * The security and audit rows one request wrote, plus the labels Node copies at write time. All
+ * rows are selected by the synthetic caller fields, so a repeated run never mixes with a prior one.
+ */
+export async function readApprovalAuditRows({ databaseUrl, userId, spaceId, ip, userAgent }) {
+  return withSystemClient(databaseUrl, async (client) => {
+    const event = await client.query(
+      `SELECT "id", "type", "userId", "spaceId", "ip", "userAgent", "metadata"
+       FROM "security_events"
+       WHERE "userId" = $1 AND "ip" = $2 AND "userAgent" = $3 AND "type" = 'approval.policy.changed'
+       ORDER BY "createdAt", "id"`,
+      [userId, ip, userAgent],
+    );
+    const audit = await client.query(
+      `SELECT "id", "organizationId", "spaceId", "spaceName", "actorType", "actorId",
+              "actorLabel", "action", "targetType", "targetId", "targetLabel", "outcome",
+              "runId", "threadId", "ip", "userAgent", "metadata"
+       FROM "audit_events"
+       WHERE "actorId" = $1 AND "ip" = $2 AND "userAgent" = $3
+         AND "action" = 'approval.policy.changed'
+       ORDER BY "createdAt", "id"`,
+      [userId, ip, userAgent],
+    );
+    const space = await client.query(
+      `SELECT "name", "organizationId" FROM "spaces" WHERE "id" = $1`,
+      [spaceId],
+    );
+    const user = await client.query(`SELECT "email" FROM "user" WHERE "id" = $1`, [userId]);
+    return {
+      events: event.rows,
+      audit: audit.rows,
+      spaceName: space.rows[0]?.name,
+      organizationId: space.rows[0]?.organizationId,
+      email: user.rows[0]?.email,
+    };
   });
 }
 
@@ -553,6 +592,19 @@ export async function proveApprovalRules({
     );
   }
 
+  // 11. Rust set and remove, plus a Node control, write Node's exact `security_events` and
+  // `audit_events` rows with the synthetic caller address and user agent.
+  const audit = await proveApprovalAudit({
+    api,
+    edge,
+    assert,
+    rememberCookies,
+    userId,
+    spaceId: spaceB.id,
+    databaseUrl,
+    headers,
+  });
+
   // Ownership is proven by the expose header Rust and Node differ on, not by the report itself.
   const listWentToRust =
     rustListExpose === "x-rakazo-build" && nodeListExpose === "x-rakazo-build,x-voice-id";
@@ -591,6 +643,183 @@ export async function proveApprovalRules({
     routedToRust,
     routedToRustBy:
       "list and remove through the edge expose x-rakazo-build; direct Node exposes x-rakazo-build,x-voice-id",
+    audit,
+  };
+}
+
+/**
+ * Proves the audit rows a Rust approval-rule write records are Node's own. Each request carries a
+ * synthetic `X-Forwarded-For` address and `User-Agent` unique to this run, so the rows are selected
+ * exactly and a repeated proof never mixes with a prior one. The Node control runs the same
+ * procedure directly, and every stored column is compared: the event type and actor, the metadata,
+ * the caller fields, and the audit actor label, Space name, organization, outcome, and null target.
+ */
+/** The IPv4 address this one-off container uses for the direct Node control request. */
+function containerIp() {
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (!entry.internal && (entry.family === "IPv4" || entry.family === 4)) return entry.address;
+    }
+  }
+  return undefined;
+}
+
+async function proveApprovalAudit({
+  api,
+  edge,
+  assert,
+  rememberCookies,
+  userId,
+  spaceId,
+  databaseUrl,
+  headers,
+}) {
+  const stamp = `${process.pid}-${Date.now().toString(36)}`;
+  const write = async (base, path, input, label, sentIp, storedIp) => {
+    const reply = await send(base, path, {
+      headers: {
+        ...headers(spaceId),
+        "x-forwarded-for": sentIp,
+        "user-agent": `rakazo-topology-approval-audit/${label}/${stamp}`,
+      },
+      body: input,
+    });
+    rememberCookies(reply.response);
+    assert(
+      reply.response.status === 200,
+      `${label} answered ${reply.response.status}: ${reply.text.slice(0, 300)}`,
+    );
+    return { reply, ip: storedIp, userAgent: `rakazo-topology-approval-audit/${label}/${stamp}` };
+  };
+  const stable = (value) => {
+    if (Array.isArray(value)) return value.map(stable);
+    if (value && typeof value === "object")
+      return Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map((key) => [key, stable(value[key])]),
+      );
+    return value;
+  };
+  const same = (left, right) => JSON.stringify(stable(left)) === JSON.stringify(stable(right));
+
+  const rustSet = await write(
+    edge,
+    SET_PATH,
+    { effect: "always_allow", matchKind: "tool", matchValue: `Topology Audit ${stamp}` },
+    "set-rust",
+    "198.51.100.11",
+    "198.51.100.11",
+  );
+  const rustRule = assertRuleBody({ text: rustSet.reply.text, label: "Rust audit set", assert });
+  const nodeIp = containerIp();
+  assert(nodeIp, "the proof container has no IPv4 address for the Node control");
+  const nodeSet = await write(
+    api,
+    SET_PATH,
+    { effect: "deny", matchKind: "connector", matchValue: `Topology Audit Node ${stamp}` },
+    "set-node",
+    nodeIp,
+    nodeIp,
+  );
+  const nodeRule = assertRuleBody({ text: nodeSet.reply.text, label: "Node audit set", assert });
+  const rustRemove = await write(
+    edge,
+    REMOVE_PATH,
+    { id: rustRule.id },
+    "remove-rust",
+    "198.51.100.13",
+    "198.51.100.13",
+  );
+  const nodeRemove = await write(
+    api,
+    REMOVE_PATH,
+    { id: nodeRule.id },
+    "remove-node",
+    nodeIp,
+    nodeIp,
+  );
+
+  const rowsFor = (entry) =>
+    readApprovalAuditRows({
+      databaseUrl,
+      userId,
+      spaceId,
+      ip: entry.ip,
+      userAgent: entry.userAgent,
+    });
+
+  function expectRows(label, rows, entry, metadata) {
+    assert(rows.events.length === 1, `${label}: ${rows.events.length} security_events rows`);
+    assert(rows.audit.length === 1, `${label}: ${rows.audit.length} audit_events rows`);
+    const event = rows.events[0];
+    assert(event.type === "approval.policy.changed", `${label}: event type is ${event.type}`);
+    assert(event.userId === userId, `${label}: event userId differs`);
+    assert(event.spaceId === spaceId, `${label}: event spaceId differs`);
+    assert(event.ip === entry.ip, `${label}: event ip is ${event.ip}`);
+    assert(event.userAgent === entry.userAgent, `${label}: event userAgent differs`);
+    assert(
+      same(event.metadata, metadata),
+      `${label}: event metadata is ${JSON.stringify(event.metadata)}`,
+    );
+
+    const audit = rows.audit[0];
+    assert(audit.action === "approval.policy.changed", `${label}: action is ${audit.action}`);
+    assert(audit.actorType === "user", `${label}: actorType is ${audit.actorType}`);
+    assert(audit.actorId === userId, `${label}: actorId differs`);
+    assert(audit.actorLabel === rows.email, `${label}: actorLabel is not the email`);
+    assert(audit.spaceId === spaceId, `${label}: audit spaceId differs`);
+    assert(audit.spaceName === rows.spaceName, `${label}: spaceName is not the Space name`);
+    assert(audit.organizationId === rows.organizationId, `${label}: organization differs`);
+    assert(audit.targetType === null, `${label}: targetType is ${audit.targetType}`);
+    assert(audit.targetId === null, `${label}: targetId is ${audit.targetId}`);
+    assert(audit.targetLabel === null, `${label}: targetLabel is ${audit.targetLabel}`);
+    assert(audit.outcome === "success", `${label}: outcome is ${audit.outcome}`);
+    assert(audit.runId === null, `${label}: runId is ${audit.runId}`);
+    assert(audit.threadId === null, `${label}: threadId is ${audit.threadId}`);
+    assert(audit.ip === entry.ip, `${label}: audit ip is ${audit.ip}`);
+    assert(audit.userAgent === entry.userAgent, `${label}: audit userAgent differs`);
+    assert(same(audit.metadata, metadata), `${label}: audit metadata differs`);
+  }
+
+  expectRows("Rust set", await rowsFor(rustSet), rustSet, {
+    procedure: "approvalRules.set",
+    effect: "always_allow",
+    matchKind: "tool",
+  });
+  expectRows("Node set control", await rowsFor(nodeSet), nodeSet, {
+    procedure: "approvalRules.set",
+    effect: "deny",
+    matchKind: "connector",
+  });
+  expectRows("Rust remove", await rowsFor(rustRemove), rustRemove, {
+    procedure: "approvalRules.remove",
+    id: rustRule.id,
+  });
+  expectRows("Node remove control", await rowsFor(nodeRemove), nodeRemove, {
+    procedure: "approvalRules.remove",
+    id: nodeRule.id,
+  });
+
+  return {
+    rustSet: rustSet.reply.response.status,
+    rustRemove: rustRemove.reply.response.status,
+    nodeSet: nodeSet.reply.response.status,
+    nodeRemove: nodeRemove.reply.response.status,
+    rustSetSecurityEvents: 1,
+    rustSetAuditEvents: 1,
+    rustRemoveSecurityEvents: 1,
+    rustRemoveAuditEvents: 1,
+    nodeSetSecurityEvents: 1,
+    nodeSetAuditEvents: 1,
+    nodeRemoveSecurityEvents: 1,
+    nodeRemoveAuditEvents: 1,
+    eventAndAuditMetadataMatch: true,
+    actorLabelIsEmail: true,
+    spaceNameAndOrganizationMatch: true,
+    outcomeSuccessWithNullTarget: true,
+    ipAndUserAgentExact: true,
+    nodeControlMatches: true,
   };
 }
 

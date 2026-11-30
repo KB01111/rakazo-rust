@@ -182,6 +182,8 @@ services:
       RAKAZO_AUTH_SIDECAR_TOKEN: topology-only-auth-sidecar-token-at-least-32-characters
       # Topology only: lets the Rust bot-section routes publish the roster signal.
       RAKAZO_NOTIFICATIONS_TOKEN: topology-only-notifications-token-at-least-32-characters
+      # Topology only: lets the Rust approval-rule routes record Node's audit events.
+      RAKAZO_SECURITY_EVENTS_TOKEN: topology-only-security-events-token-at-least-32-characters
     ports:
       - "127.0.0.1:${TOPOLOGY_API_PORT:-3199}:3100"
     volumes:
@@ -216,6 +218,7 @@ services:
       RAKAZO_API_DB_POOL_MAX: "2"
       RAKAZO_AUTH_SIDECAR_TOKEN: topology-only-auth-sidecar-token-at-least-32-characters
       RAKAZO_NOTIFICATIONS_TOKEN: topology-only-notifications-token-at-least-32-characters
+      RAKAZO_SECURITY_EVENTS_TOKEN: topology-only-security-events-token-at-least-32-characters
       # The same trusted origin Node uses, so the Rust route's CORS reply matches.
       WEB_ORIGIN: http://127.0.0.1:${TOPOLOGY_API_PORT:-3199}
     read_only: true

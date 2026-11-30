@@ -76,4 +76,6 @@ export const SESSIONLESS_ROUTES: Readonly<Record<string, string>> = {
     "the auth sidecar's dedicated bearer token, on a private peer; any method but POST is 404",
   "ALL /internal/notifications/roster":
     "the notification bridge's dedicated bearer token, on a private peer; any method but POST is 404",
+  "ALL /internal/security-events":
+    "the security-event bridge's dedicated bearer token, on a private peer; any method but POST is 404",
 };

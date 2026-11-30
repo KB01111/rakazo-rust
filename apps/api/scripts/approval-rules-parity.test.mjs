@@ -34,6 +34,7 @@ const SET_ROUTE = "/rpc/approvalRules/set";
 const REMOVE_ROUTE = "/rpc/approvalRules/remove";
 const ORIGIN = "https://app.example.test";
 const TOKEN = "synthetic-auth-sidecar-token-0123456789";
+const SECURITY_EVENTS_TOKEN = "synthetic-security-events-token-0123456789";
 const FIXTURE_TIME = "2026-01-01T00:00:00.000Z";
 const FIXTURE_MS = Date.parse(FIXTURE_TIME);
 const ISO_MILLISECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -113,6 +114,7 @@ async function startRust({ internal, database }) {
     "RAKAZO_API_DB_POOL_MAX",
     "RAKAZO_AUTH_SIDECAR_TOKEN",
     "RAKAZO_NOTIFICATIONS_TOKEN",
+    "RAKAZO_SECURITY_EVENTS_TOKEN",
     "WEB_ORIGIN",
     "MAX_UPLOAD_SIZE_MB",
   ]) {
@@ -121,6 +123,7 @@ async function startRust({ internal, database }) {
   env.RAKAZO_API_LISTEN = "127.0.0.1:0";
   env.RAKAZO_API_INTERNAL_URL = internal;
   env.RAKAZO_AUTH_SIDECAR_TOKEN = TOKEN;
+  env.RAKAZO_SECURITY_EVENTS_TOKEN = SECURITY_EVENTS_TOKEN;
   env.WEB_ORIGIN = ORIGIN;
   env.MAX_UPLOAD_SIZE_MB = "10";
   env.RAKAZO_API_DB_POOL_MAX = "4";
@@ -1407,5 +1410,137 @@ test("approvalRules saves wait on the per-match advisory lock", {
     normalizeRows(replies[1].rows, caseIds(stamp, "match-lock-rust")),
     normalizeRows(replies[0].rows, caseIds(stamp, "match-lock-node")),
     "the Node and Rust rows differ",
+  );
+});
+
+/**
+ * Node's `authed` middleware records the approval-rule change itself; the sidecar route Rust calls
+ * must produce the same two rows. Both events run on one fixture with the same caller fields, then
+ * every stored column is compared after dropping only the generated id and timestamp.
+ */
+test("approvalRules security events match Node's middleware rows", {
+  skip,
+  timeout: 120_000,
+}, async (t) => {
+  const {
+    createDb,
+    installAuditEventStore,
+    installSecurityEventStore,
+    recordSecurityEvent,
+    runAsSystem,
+    withSecurityRequest,
+  } = await import("@rakazo/db");
+  const { procedureSecurityEvent } = await import("../src/auth/security-audit.ts");
+  const { SECURITY_EVENTS_PATH, SECURITY_EVENTS_TOKEN_HEADER, securityEventRoutes } = await import(
+    "../src/security/security-events-route.ts"
+  );
+  const { Hono } = await import("hono");
+  const { prisma, pool } = createDb(databaseUrl, {
+    poolMax: 4,
+    applicationName: "approval-rules-audit-parity",
+    encryptContent: false,
+  });
+  const stamp = `approval-rules-audit-${process.pid}-${Date.now().toString(36)}`;
+  const ids = caseIds(stamp, "audit");
+  const actor = actorFor(ids.owner, ids.spaceA);
+  const app = new Hono();
+  app.route("/", securityEventRoutes({ token: SECURITY_EVENTS_TOKEN }));
+
+  const callSidecar = async (event) => {
+    const response = await app.request(`http://127.0.0.1${SECURITY_EVENTS_PATH}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [SECURITY_EVENTS_TOKEN_HEADER]: SECURITY_EVENTS_TOKEN,
+      },
+      body: JSON.stringify(event),
+    });
+    assert.equal(response.status, 200, `sidecar answered ${response.status}`);
+    assert.deepEqual(await response.json(), { ok: true });
+  };
+
+  await createFixture(prisma, ids);
+  installSecurityEventStore(prisma);
+  installAuditEventStore(prisma);
+  t.after(async () => {
+    installSecurityEventStore(undefined);
+    installAuditEventStore(undefined);
+    try {
+      await destroyFixture(prisma, ids);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  const rowsFor = (ip, userAgent) =>
+    runAsSystem("approval-rules audit parity read", async () => {
+      const [events, audit] = await Promise.all([
+        prisma.securityEvent.findMany({
+          where: { userId: ids.owner.id, ip, userAgent },
+          orderBy: { createdAt: "asc" },
+        }),
+        prisma.auditEvent.findMany({
+          where: { actorId: ids.owner.id, ip, userAgent },
+          orderBy: { createdAt: "asc" },
+        }),
+      ]);
+      return { events, audit };
+    });
+
+  const withoutGenerated = ({ id, createdAt, ...row }) => row;
+
+  async function expectBothPaths(procedure, input, metadata, caller) {
+    const event = procedureSecurityEvent(procedure.split("."), input, actor);
+    assert.ok(event, `${procedure}: Node does not audit this procedure`);
+    assert.deepEqual(event.metadata, metadata, `${procedure}: metadata`);
+    await withSecurityRequest(caller, () => recordSecurityEvent(event));
+    await callSidecar({ ...event, ...caller });
+
+    const rows = await rowsFor(caller.ip, caller.userAgent);
+    assert.equal(rows.events.length, 2, `${procedure}: security_events rows`);
+    assert.equal(rows.audit.length, 2, `${procedure}: audit_events rows`);
+    const [firstEvent, secondEvent] = rows.events.map(withoutGenerated);
+    const [firstAudit, secondAudit] = rows.audit.map(withoutGenerated);
+    assert.deepEqual(secondEvent, firstEvent, `${procedure}: sidecar event differs`);
+    assert.deepEqual(secondAudit, firstAudit, `${procedure}: sidecar audit differs`);
+    assert.deepEqual(firstEvent, {
+      type: "approval.policy.changed",
+      userId: ids.owner.id,
+      spaceId: ids.spaceA,
+      ip: caller.ip,
+      userAgent: caller.userAgent,
+      metadata,
+    });
+    assert.deepEqual(firstAudit, {
+      organizationId: ids.owner.organizationId,
+      spaceId: ids.spaceA,
+      spaceName: ids.spaceA,
+      actorType: "user",
+      actorId: ids.owner.id,
+      actorLabel: ids.owner.email,
+      action: "approval.policy.changed",
+      targetType: null,
+      targetId: null,
+      targetLabel: null,
+      outcome: "success",
+      runId: null,
+      threadId: null,
+      ip: caller.ip,
+      userAgent: caller.userAgent,
+      metadata,
+    });
+  }
+
+  await expectBothPaths(
+    "approvalRules.set",
+    { effect: "deny", matchKind: "tool" },
+    { procedure: "approvalRules.set", effect: "deny", matchKind: "tool" },
+    { ip: "198.51.100.10", userAgent: "approval-audit-parity/1.0" },
+  );
+  await expectBothPaths(
+    "approvalRules.remove",
+    { id: `${stamp}-rule` },
+    { procedure: "approvalRules.remove", id: `${stamp}-rule` },
+    { ip: "198.51.100.11", userAgent: "approval-audit-parity/2.0" },
   );
 });

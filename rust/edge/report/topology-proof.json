@@ -1,6 +1,6 @@
 {
   "edge": "http://edge:3100",
-  "origin": "http://127.0.0.1:2492",
+  "origin": "http://127.0.0.1:6794",
   "steps": {
     "health": {
       "edgeHealth": 200,
@@ -283,10 +283,30 @@
       "directNodeListExposeHeader": "x-rakazo-build,x-voice-id",
       "directNodeRemoveExposeHeader": "x-rakazo-build,x-voice-id",
       "routedToRust": true,
-      "routedToRustBy": "list and remove through the edge expose x-rakazo-build; direct Node exposes x-rakazo-build,x-voice-id"
+      "routedToRustBy": "list and remove through the edge expose x-rakazo-build; direct Node exposes x-rakazo-build,x-voice-id",
+      "audit": {
+        "rustSet": 200,
+        "rustRemove": 200,
+        "nodeSet": 200,
+        "nodeRemove": 200,
+        "rustSetSecurityEvents": 1,
+        "rustSetAuditEvents": 1,
+        "rustRemoveSecurityEvents": 1,
+        "rustRemoveAuditEvents": 1,
+        "nodeSetSecurityEvents": 1,
+        "nodeSetAuditEvents": 1,
+        "nodeRemoveSecurityEvents": 1,
+        "nodeRemoveAuditEvents": 1,
+        "eventAndAuditMetadataMatch": true,
+        "actorLabelIsEmail": true,
+        "spaceNameAndOrganizationMatch": true,
+        "outcomeSuccessWithNullTarget": true,
+        "ipAndUserAgentExact": true,
+        "nodeControlMatches": true
+      }
     },
     "stream": {
-      "firstFrameMs": 0,
+      "firstFrameMs": 1,
       "initialTypes": [
         "artifacts",
         "computerUpdates",
@@ -303,10 +323,10 @@
       "afterAbort": 200
     },
     "export": {
-      "bytes": 3221,
+      "bytes": 3228,
       "entries": 6,
       "type": "application/zip",
-      "disposition": "attachment; filename=\"rakazo-export-2026-11-29.zip\""
+      "disposition": "attachment; filename=\"rakazo-export-2026-11-30.zip\""
     },
     "device": {
       "paired": true,

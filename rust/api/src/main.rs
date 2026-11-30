@@ -32,6 +32,7 @@ use rakazo_api_health::health::HealthState;
 use rakazo_api_health::presets::PresetsState;
 use rakazo_api_health::rls::rls_bypass_key;
 use rakazo_api_health::roster::RosterSignal;
+use rakazo_api_health::security_events::SecurityEventLog;
 use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
@@ -194,8 +195,8 @@ fn bot_sections_state(
     )?))
 }
 
-/// The approval-rule routes mount with the same token and share the pool. Every operation is
-/// tenant-scoped, so they need no bypass key.
+/// The approval-rule routes mount with both the auth token and Node's audit sink, and share the
+/// pool. Every operation is tenant-scoped, so they need no bypass key.
 fn approval_rules_state(
     config: &Config,
     database: &Database,
@@ -206,9 +207,17 @@ fn approval_rules_state(
     let Some(token) = config.auth_sidecar_token.clone() else {
         return Ok(None);
     };
+    let Some(security_events) = SecurityEventLog::from_config(config)? else {
+        return Ok(None);
+    };
     let auth = AuthClient::new(config.internal_session_url(), token)?;
     let rules = ApprovalRuleStore::from_pool(database.pool());
-    Ok(Some(ApprovalRulesState::new(auth, config, rules)?))
+    Ok(Some(ApprovalRulesState::new(
+        auth,
+        config,
+        rules,
+        Some(security_events),
+    )?))
 }
 
 fn emit_line(line: &str) {

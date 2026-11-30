@@ -17,8 +17,10 @@
 //! returns the row already there without changing its `createdAt`. `remove` deletes by id and owner
 //! and answers ok even when nothing matched.
 //!
-//! This port keeps the settings rows and the response contract. Node's `authed` RPC middleware
-//! records the change after a successful `set` or `remove`, outside the settings transaction:
+//! This port keeps the settings rows and the response contract, and records Node's audit event
+//! after a committed `set` or `remove` (never `list`) through the guarded private
+//! `/internal/security-events` sidecar. Node's `authed` RPC middleware records the same event after
+//! the handler returns:
 //!
 //! - `security_events` with `type = "approval.policy.changed"`, the actor's `userId` and `spaceId`,
 //!   the request `ip` and `userAgent`, and metadata `{procedure:"approvalRules.set",effect,
@@ -28,10 +30,10 @@
 //!   `actorLabel` (the user's email), `spaceId`, `spaceName`, `organizationId`, a null target,
 //!   `outcome` success, the request `ip` and `userAgent`, and the same metadata.
 //!
-//! This port does not write those rows. The Rust sidecar request carries no client IP or user
-//! agent: `AuthClient`'s header allowlist excludes them by design, so reproducing the audit rows is
-//! a cutover design item (the client address must reach Rust, for example by forwarding the trusted
-//! proxy identity), not a one-line insert. Approval rules stay topology-only until it is ported.
+//! Sanitization, key limits, content-key removal, bounded fields, and every actor/Space/organization
+//! lookup stay in Node's existing `recordSecurityEvent`. The call happens after commit and a failure
+//! never fails or rolls back the write. The routes mount only when both the auth and security-event
+//! tokens are configured.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -39,6 +41,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Request, State};
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::post;
@@ -52,6 +55,7 @@ use crate::db::is_database_outage;
 use crate::ids::{new_cuid, now_millis};
 use crate::js;
 use crate::rpc;
+use crate::security_events::{SecurityEvent, SecurityEventLog, request_ip, request_user_agent};
 
 pub const APPROVAL_RULES_LIST_PATH: &str = "/rpc/approvalRules/list";
 pub const APPROVAL_RULES_SET_PATH: &str = "/rpc/approvalRules/set";
@@ -202,6 +206,7 @@ pub struct ApprovalRulesState {
     body_limit: u64,
     too_large_body: Arc<[u8]>,
     rules: ApprovalRuleStore,
+    security_events: Option<SecurityEventLog>,
 }
 
 impl ApprovalRulesState {
@@ -209,6 +214,7 @@ impl ApprovalRulesState {
         auth: AuthClient,
         config: &Config,
         rules: ApprovalRuleStore,
+        security_events: Option<SecurityEventLog>,
     ) -> Result<Self, ConfigError> {
         Self::with_web_origin(
             auth,
@@ -216,6 +222,7 @@ impl ApprovalRulesState {
             config.rpc_body_limit(),
             config.max_upload_size_mib(),
             rules,
+            security_events,
         )
     }
 
@@ -225,6 +232,7 @@ impl ApprovalRulesState {
         body_limit: u64,
         upload_mib: u64,
         rules: ApprovalRuleStore,
+        security_events: Option<SecurityEventLog>,
     ) -> Result<Self, ConfigError> {
         Self::with_web_origin(
             auth,
@@ -232,6 +240,7 @@ impl ApprovalRulesState {
             body_limit,
             upload_mib,
             rules,
+            security_events,
         )
     }
 
@@ -241,6 +250,7 @@ impl ApprovalRulesState {
         body_limit: u64,
         upload_mib: u64,
         rules: ApprovalRuleStore,
+        security_events: Option<SecurityEventLog>,
     ) -> Result<Self, ConfigError> {
         Ok(Self {
             auth: Arc::new(auth),
@@ -248,6 +258,7 @@ impl ApprovalRulesState {
             body_limit,
             too_large_body: Arc::from(rpc::too_large_body(upload_mib)),
             rules,
+            security_events,
         })
     }
 }
@@ -261,9 +272,11 @@ pub fn router(state: ApprovalRulesState) -> Router {
         .with_state(state)
 }
 
-/// The routes mount only when the deployment configured the session verifier.
+/// The routes mount only when the deployment configured the session verifier and Node's audit
+/// sink. A self-host with only the auth token keeps every other auth route and leaves these three
+/// off rather than writing approval-rule changes with no audit trail.
 pub fn routes_configured(config: &Config) -> bool {
-    config.auth_sidecar_token.is_some()
+    config.auth_sidecar_token.is_some() && config.security_events_token.is_some()
 }
 
 async fn list_route(State(state): State<ApprovalRulesState>, request: Request) -> Response {
@@ -305,16 +318,32 @@ async fn set_route(State(state): State<ApprovalRulesState>, request: Request) ->
                 rpc::Decoded::Malformed => rpc::malformed_response(),
                 decoded => match parse_set(decoded.value()) {
                     Ok(input) => {
+                        let effect = input.effect;
+                        let match_kind = input.match_kind;
                         let request = SetRuleRequest {
                             user_id: user_id.clone(),
                             space_id: space_id.clone(),
                             scope: input.scope,
-                            effect: input.effect,
-                            match_kind: input.match_kind,
+                            effect,
+                            match_kind,
                             match_value: input.match_value,
                         };
                         match state.rules.set(request).await {
-                            Ok(rule) => rule_body_response(&rule),
+                            Ok(rule) => {
+                                record_approval_event(
+                                    &state,
+                                    &incoming,
+                                    user_id,
+                                    space_id,
+                                    serde_json::json!({
+                                        "procedure": "approvalRules.set",
+                                        "effect": effect,
+                                        "matchKind": match_kind,
+                                    }),
+                                )
+                                .await;
+                                rule_body_response(&rule)
+                            }
                             Err(error) => rule_error_response(error),
                         }
                     }
@@ -340,14 +369,28 @@ async fn remove_route(State(state): State<ApprovalRulesState>, request: Request)
                 rpc::Decoded::Malformed => rpc::malformed_response(),
                 decoded => match parse_remove(decoded.value()) {
                     Ok(input) => {
+                        let id = input.id.clone();
                         let request = RemoveRuleRequest {
                             user_id: user_id.clone(),
                             space_id: space_id.clone(),
                             scope: input.scope,
-                            id: input.id,
+                            id: id.clone(),
                         };
                         match state.rules.remove(request).await {
-                            Ok(()) => rpc::json_response(StatusCode::OK, OK_BODY.as_bytes()),
+                            Ok(()) => {
+                                record_approval_event(
+                                    &state,
+                                    &incoming,
+                                    user_id,
+                                    space_id,
+                                    serde_json::json!({
+                                        "procedure": "approvalRules.remove",
+                                        "id": id,
+                                    }),
+                                )
+                                .await;
+                                rpc::json_response(StatusCode::OK, OK_BODY.as_bytes())
+                            }
                             Err(error) => rule_error_response(error),
                         }
                     }
@@ -395,6 +438,29 @@ fn rule_error_response(error: RuleError) -> Response {
         }
         RuleError::Database(_) => rpc::internal_error_response(),
     }
+}
+
+/// Records Node's audit event after a committed write. The log swallows every failure: the change
+/// is already applied, and a missing audit row must not turn it into a client error.
+async fn record_approval_event(
+    state: &ApprovalRulesState,
+    incoming: &HeaderMap,
+    user_id: &str,
+    space_id: &str,
+    metadata: Value,
+) {
+    let Some(security_events) = state.security_events.as_ref() else {
+        return;
+    };
+    security_events
+        .record(SecurityEvent::approval_policy_changed(
+            user_id,
+            space_id,
+            request_ip(incoming),
+            request_user_agent(incoming),
+            metadata,
+        ))
+        .await;
 }
 
 fn rule_body_response(rule: &ApprovalRule) -> Response {

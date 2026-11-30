@@ -24,6 +24,7 @@ use rakazo_api_health::auth::{
     SERVER_BUILD_HEADER,
 };
 use rakazo_api_health::config::AuthSidecarToken;
+use rakazo_api_health::security_events::{SecurityEvent, SecurityEventLog};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex, oneshot};
 use tokio::task::JoinHandle;
@@ -150,6 +151,18 @@ fn actor_reply() -> StubReply {
         .header("set-cookie", "session_data=two; Path=/; HttpOnly")
 }
 
+fn recording_log() -> (SecurityEventLog, Arc<Mutex<Vec<SecurityEvent>>>) {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let log = SecurityEventLog::new(move |event| {
+        let sink = Arc::clone(&sink);
+        async move {
+            sink.lock().await.push(event);
+        }
+    });
+    (log, events)
+}
+
 #[derive(Clone, Default)]
 struct Calls {
     list: Vec<(String, String, Option<SettingsScope>)>,
@@ -239,6 +252,14 @@ async fn start_rules(
     reply: StubReply,
     store: ApprovalRuleStore,
 ) -> (TestServer, TestServer, Arc<Mutex<Vec<Recorded>>>) {
+    start_rules_with(reply, store, None).await
+}
+
+async fn start_rules_with(
+    reply: StubReply,
+    store: ApprovalRuleStore,
+    security_events: Option<SecurityEventLog>,
+) -> (TestServer, TestServer, Arc<Mutex<Vec<Recorded>>>) {
     let (stub, seen) = start_stub(reply).await;
     let state = ApprovalRulesState::with_limits(
         auth_client(&stub.base, Duration::from_secs(2)),
@@ -246,6 +267,7 @@ async fn start_rules(
         16 * 1024 * 1024,
         10,
         store,
+        security_events,
     )
     .unwrap();
     (TestServer::start(rules_router(state)).await, stub, seen)
@@ -801,6 +823,7 @@ async fn route_limits_a_signed_in_body_but_not_a_signed_out_one() {
         16 * 1024 * 1024,
         10,
         store,
+        None,
     )
     .unwrap();
     let signed_out = TestServer::start(rules_router(state)).await;
@@ -879,6 +902,123 @@ async fn the_token_routes_do_not_echo_the_sidecar_token() {
             "{path}"
         );
     }
+}
+
+#[tokio::test]
+async fn set_and_remove_record_node_approval_audit_events() {
+    let (store, _) = ok_store();
+    let (log, events) = recording_log();
+    let (route, _stub, _) = start_rules_with(actor_reply(), store, Some(log)).await;
+
+    let set = post(
+        &route.base,
+        APPROVAL_RULES_SET_PATH,
+        &[
+            ("origin", WEB_ORIGIN),
+            ("cookie", "session_token=opaque"),
+            ("x-forwarded-for", " 203.0.113.7 , 10.0.0.9"),
+            ("user-agent", "topology-audit/1.0"),
+        ],
+        SET_INPUT.as_bytes().to_vec(),
+    )
+    .await;
+    assert_eq!(set.status, 200);
+    let remove = post(
+        &route.base,
+        APPROVAL_RULES_REMOVE_PATH,
+        &[
+            ("origin", WEB_ORIGIN),
+            ("cookie", "session_token=opaque"),
+            ("user-agent", "topology-audit/2.0"),
+        ],
+        REMOVE_INPUT.as_bytes().to_vec(),
+    )
+    .await;
+    assert_eq!(remove.status, 200);
+
+    let events = events.lock().await;
+    assert_eq!(events.len(), 2);
+    let set_event = &events[0];
+    assert_eq!(set_event.kind, "approval.policy.changed");
+    assert_eq!(set_event.user_id.as_deref(), Some("user-1"));
+    assert_eq!(set_event.space_id.as_deref(), Some("space-1"));
+    assert_eq!(set_event.ip.as_deref(), Some("203.0.113.7"));
+    assert_eq!(set_event.user_agent.as_deref(), Some("topology-audit/1.0"));
+    assert_eq!(
+        set_event.metadata,
+        Some(serde_json::json!({
+            "procedure": "approvalRules.set",
+            "effect": "deny",
+            "matchKind": "site",
+        }))
+    );
+
+    let remove_event = &events[1];
+    assert_eq!(remove_event.kind, "approval.policy.changed");
+    assert_eq!(remove_event.ip, None);
+    assert_eq!(
+        remove_event.user_agent.as_deref(),
+        Some("topology-audit/2.0")
+    );
+    assert_eq!(
+        remove_event.metadata,
+        Some(serde_json::json!({
+            "procedure": "approvalRules.remove",
+            "id": "rule-1",
+        }))
+    );
+}
+
+#[tokio::test]
+async fn audit_events_are_absent_for_list_and_failed_writes() {
+    let (store, _) = ok_store();
+    let (log, events) = recording_log();
+    let (route, _stub, _) = start_rules_with(actor_reply(), store, Some(log)).await;
+    let list = post_json(&route.base, APPROVAL_RULES_LIST_PATH, "{}").await;
+    assert_eq!(list.status, 200);
+    assert!(events.lock().await.is_empty());
+
+    let (log, events) = recording_log();
+    let (route, _stub, _) = start_rules_with(
+        actor_reply(),
+        error_store(|| RuleError::Internal),
+        Some(log),
+    )
+    .await;
+    let failed = post_json(&route.base, APPROVAL_RULES_SET_PATH, SET_INPUT).await;
+    assert_eq!(failed.status, 500);
+    assert!(events.lock().await.is_empty());
+
+    let (store, _) = ok_store();
+    let (log, events) = recording_log();
+    let (route, _stub, _) = start_rules_with(actor_reply(), store, Some(log)).await;
+    let refused = post_json(&route.base, APPROVAL_RULES_SET_PATH, "{}").await;
+    assert_eq!(refused.status, 400);
+    assert!(events.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_audit_user_agent_is_bounded_and_a_missing_forwarded_hop_stays_absent() {
+    let (store, _) = ok_store();
+    let (log, events) = recording_log();
+    let (route, _stub, _) = start_rules_with(actor_reply(), store, Some(log)).await;
+    let user_agent = "a".repeat(600);
+    let response = post(
+        &route.base,
+        APPROVAL_RULES_SET_PATH,
+        &[
+            ("origin", WEB_ORIGIN),
+            ("cookie", "session_token=opaque"),
+            ("user-agent", &user_agent),
+        ],
+        SET_INPUT.as_bytes().to_vec(),
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    let events = events.lock().await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].ip, None);
+    assert_eq!(events[0].user_agent.as_ref().map(String::len), Some(512));
 }
 
 #[tokio::test]

@@ -45,7 +45,9 @@ Node's `authed` RPC middleware records the change after a successful `set` or `r
 - a `security_events` row with `type: "approval.policy.changed"`, the actor's `userId` and `spaceId`, the request `ip` and `userAgent`, and metadata `{procedure:"approvalRules.set",effect,matchKind}` or `{procedure:"approvalRules.remove",id}`, plus the matching `security.event` log line.
 - an `audit_events` row with `action: "approval.policy.changed"`, `actorType` user, `actorId`, `actorLabel` (the user's email), `spaceId`, `spaceName`, `organizationId`, a null target, `outcome: "success"`, the request `ip` and `userAgent`, and the same metadata.
 
-This port keeps the settings rows and the response contract and does not write those rows. The Rust sidecar request carries no client IP or user agent: `AuthClient`'s header allowlist excludes them by design, so reproducing the audit rows is a cutover design item (the client address must reach Rust, for example by forwarding the trusted proxy identity), not a one-line insert. Approval rules stay topology-only until it is ported.
+The Rust routes now record the same event after commit through Node's guarded private `POST /internal/security-events` sidecar. The sidecar calls the existing `recordSecurityEvent`, so sanitization, bounded fields, and every actor/Space/organization lookup stay in Node. The Rust client sends the actor, the first `X-Forwarded-For` value (trimmed), the incoming `User-Agent`, and the same metadata; a failed audit call never fails or rolls back the write. See `2026-11-29-rust-security-events.md`.
+
+The routes mount only when **both** `RAKAZO_AUTH_SIDECAR_TOKEN` and `RAKAZO_SECURITY_EVENTS_TOKEN` are configured, so a deployment with only the auth token leaves approval rules off rather than writing changes with no audit trail. The disposable topology sets both; production does not yet. Approval rules stay topology-only until `Caddyfile.edge`, `edge-prod.toml`, the production overlay's audit token, and the deploy gate are added.
 
 ## Refusals
 

@@ -55,6 +55,8 @@ const NOT_PASSED: Record<string, string> = {
     "the auth sidecar is not deployed yet; Compose does not mount its private route in this phase",
   RAKAZO_NOTIFICATIONS_TOKEN:
     "the Rust roster bridge is topology-only; Compose does not mount its private route",
+  RAKAZO_SECURITY_EVENTS_TOKEN:
+    "the Rust security-event bridge is topology-only; Compose does not mount its private route",
   RAKAZO_CLAUDE_CODE_SETUP_TOKEN:
     "the Claude Code CLI runs only from a source checkout; the images do not include it",
   EMAIL_EMULATOR: "ignored when NODE_ENV=production",

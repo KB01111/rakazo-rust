@@ -68,6 +68,8 @@ export interface AppEnv extends MessagingEnvironmentValues {
   authSidecarToken?: string;
   /** Dedicated token the Rust API presents to publish a roster change; the route mounts only when set. */
   notificationsToken?: string;
+  /** Dedicated token the Rust API presents to record an audit event; the route mounts only when set. */
+  securityEventsToken?: string;
   nodeEnv: string;
   desktopStackToken?: string;
   databaseUrl: string;
@@ -279,6 +281,13 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     throw new Error("RAKAZO_NOTIFICATIONS_TOKEN must be at least 32 characters");
   if (notificationsToken && notificationsToken === authSidecarToken)
     throw new Error("RAKAZO_NOTIFICATIONS_TOKEN must differ from RAKAZO_AUTH_SIDECAR_TOKEN");
+  const securityEventsToken = optional(source.RAKAZO_SECURITY_EVENTS_TOKEN);
+  if (securityEventsToken && securityEventsToken.length < 32)
+    throw new Error("RAKAZO_SECURITY_EVENTS_TOKEN must be at least 32 characters");
+  if (securityEventsToken && securityEventsToken === authSidecarToken)
+    throw new Error("RAKAZO_SECURITY_EVENTS_TOKEN must differ from RAKAZO_AUTH_SIDECAR_TOKEN");
+  if (securityEventsToken && securityEventsToken === notificationsToken)
+    throw new Error("RAKAZO_SECURITY_EVENTS_TOKEN must differ from RAKAZO_NOTIFICATIONS_TOKEN");
   const webOrigin = webOriginFromEnv(source);
   const sandboxProvider = resolveSandboxProvider(source);
   const cloudAgentProvider = resolveCloudAgentProvider(source);
@@ -295,6 +304,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     authSidecarToken:
       authSidecarToken || isDevSecretAllowed(source) ? resolveAuthSidecarToken(source) : undefined,
     notificationsToken,
+    securityEventsToken,
     nodeEnv: source.NODE_ENV ?? "",
     databaseUrl: required(source, "DATABASE_URL"),
     realtimeDatabaseUrl: source.REALTIME_DATABASE_URL ?? required(source, "DATABASE_URL"),

@@ -18,8 +18,10 @@ pub const INTERNAL_URL_ENV: &str = "RAKAZO_API_INTERNAL_URL";
 pub const DB_POOL_MAX_ENV: &str = "RAKAZO_API_DB_POOL_MAX";
 pub const AUTH_SIDECAR_TOKEN_ENV: &str = "RAKAZO_AUTH_SIDECAR_TOKEN";
 pub const NOTIFICATIONS_TOKEN_ENV: &str = "RAKAZO_NOTIFICATIONS_TOKEN";
+pub const SECURITY_EVENTS_TOKEN_ENV: &str = "RAKAZO_SECURITY_EVENTS_TOKEN";
 pub const AUTH_SIDECAR_PATH: &str = "/internal/auth/session";
 pub const ROSTER_NOTIFICATIONS_PATH: &str = "/internal/notifications/roster";
+pub const SECURITY_EVENTS_PATH: &str = "/internal/security-events";
 pub const WEB_ORIGIN_ENV: &str = "WEB_ORIGIN";
 pub const MAX_UPLOAD_SIZE_MB_ENV: &str = "MAX_UPLOAD_SIZE_MB";
 
@@ -33,13 +35,14 @@ const MIN_RPC_REQUEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_UPLOAD_SIZE_MB_CEILING: u64 = 4_294_967_295;
 const MIB: u64 = 1024 * 1024;
 
-const ENV_NAMES: [&str; 8] = [
+const ENV_NAMES: [&str; 9] = [
     LISTEN_ENV,
     DATABASE_URL_ENV,
     INTERNAL_URL_ENV,
     DB_POOL_MAX_ENV,
     AUTH_SIDECAR_TOKEN_ENV,
     NOTIFICATIONS_TOKEN_ENV,
+    SECURITY_EVENTS_TOKEN_ENV,
     WEB_ORIGIN_ENV,
     MAX_UPLOAD_SIZE_MB_ENV,
 ];
@@ -56,6 +59,8 @@ pub struct Config {
     pub auth_sidecar_token: Option<AuthSidecarToken>,
     /// The dedicated roster-notification credential. The bot-section routes signal only when set.
     pub notifications_token: Option<NotificationsToken>,
+    /// The dedicated security-event credential. The approval-rule routes audit only when set.
+    pub security_events_token: Option<SecurityEventsToken>,
 }
 
 /// A dedicated credential that never appears in `Debug` output or an error message.
@@ -104,6 +109,30 @@ impl NotificationsToken {
 impl fmt::Debug for NotificationsToken {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("NotificationsToken(<redacted>)")
+    }
+}
+
+/// The dedicated security-event credential, never shown in `Debug` output or an error.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecurityEventsToken(String);
+
+impl SecurityEventsToken {
+    /// Node accepts a dedicated secret of at least 32 JavaScript string units.
+    pub fn new(value: &str) -> Result<Self, ConfigError> {
+        if value.encode_utf16().count() < 32 {
+            return Err(ConfigError::ShortSecurityEventsToken);
+        }
+        Ok(Self(value.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecurityEventsToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SecurityEventsToken(<redacted>)")
     }
 }
 
@@ -261,6 +290,9 @@ impl Config {
         let notifications_token = optional(values, NOTIFICATIONS_TOKEN_ENV)
             .map(|value| NotificationsToken::new(&value))
             .transpose()?;
+        let security_events_token = optional(values, SECURITY_EVENTS_TOKEN_ENV)
+            .map(|value| SecurityEventsToken::new(&value))
+            .transpose()?;
 
         Ok(Self {
             listen,
@@ -271,6 +303,7 @@ impl Config {
             max_upload_size_bytes: max_upload_size_mb * MIB,
             auth_sidecar_token,
             notifications_token,
+            security_events_token,
         })
     }
 
@@ -296,6 +329,15 @@ impl Config {
     pub fn internal_roster_url(&self) -> Url {
         let mut url = self.internal_url.clone();
         url.set_path(ROSTER_NOTIFICATIONS_PATH);
+        url.set_query(None);
+        url.set_fragment(None);
+        url
+    }
+
+    /// Node's private security-event sink.
+    pub fn internal_security_events_url(&self) -> Url {
+        let mut url = self.internal_url.clone();
+        url.set_path(SECURITY_EVENTS_PATH);
         url.set_query(None);
         url.set_fragment(None);
         url
@@ -381,6 +423,8 @@ pub enum ConfigError {
     ShortAuthSidecarToken,
     #[error("RAKAZO_NOTIFICATIONS_TOKEN must be at least 32 characters")]
     ShortNotificationsToken,
+    #[error("RAKAZO_SECURITY_EVENTS_TOKEN must be at least 32 characters")]
+    ShortSecurityEventsToken,
     #[error("WEB_ORIGIN must be an absolute http(s) URL")]
     InvalidWebOrigin,
     #[error(
@@ -395,6 +439,8 @@ pub enum ConfigError {
     AuthHttpClient,
     #[error("the roster notification HTTP client could not be built")]
     RosterHttpClient,
+    #[error("the security event HTTP client could not be built")]
+    SecurityEventsHttpClient,
     #[error("the source-presets body could not be built")]
     PresetsBody,
 }
@@ -411,6 +457,7 @@ impl fmt::Debug for Config {
             .field("max_upload_size_bytes", &self.max_upload_size_bytes)
             .field("auth_sidecar_token", &self.auth_sidecar_token)
             .field("notifications_token", &self.notifications_token)
+            .field("security_events_token", &self.security_events_token)
             .finish()
     }
 }

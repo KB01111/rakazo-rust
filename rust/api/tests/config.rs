@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rakazo_api_health::config::{
     AUTH_SIDECAR_TOKEN_ENV, Config, DATABASE_URL_ENV, DB_POOL_MAX_ENV, DEFAULT_MAX_UPLOAD_SIZE_MB,
     DEFAULT_WEB_ORIGIN, INTERNAL_URL_ENV, LISTEN_ENV, MAX_UPLOAD_SIZE_MB_ENV,
-    NOTIFICATIONS_TOKEN_ENV, WEB_ORIGIN_ENV, WebOrigin,
+    NOTIFICATIONS_TOKEN_ENV, SECURITY_EVENTS_TOKEN_ENV, WEB_ORIGIN_ENV, WebOrigin,
 };
 
 const SECRET: &str = "synthetic-secret-password";
@@ -119,6 +119,63 @@ fn bot_section_routes_require_both_tokens() {
     assert!(!routes_configured(&neither));
     assert!(!routes_configured(&only_auth));
     assert!(!routes_configured(&only_notifications));
+    assert!(routes_configured(&both));
+}
+
+#[test]
+fn security_events_token_is_optional_and_validated() {
+    let mut enabled = valid();
+    enabled.insert(
+        SECURITY_EVENTS_TOKEN_ENV.to_string(),
+        "synthetic-security-events-token-0123456789".to_string(),
+    );
+    let config = Config::from_values(&enabled).unwrap();
+    assert_eq!(
+        config
+            .security_events_token
+            .as_ref()
+            .map(|token| token.as_str()),
+        Some("synthetic-security-events-token-0123456789")
+    );
+    assert_eq!(
+        config.internal_security_events_url().as_str(),
+        "http://api:3100/internal/security-events"
+    );
+    assert!(!format!("{config:?}").contains("synthetic-security-events-token"));
+    assert!(format!("{config:?}").contains("SecurityEventsToken(<redacted>)"));
+
+    let mut short = valid();
+    short.insert(SECURITY_EVENTS_TOKEN_ENV.to_string(), "short".to_string());
+    assert!(Config::from_values(&short).is_err());
+}
+
+#[test]
+fn approval_rule_routes_require_the_auth_and_security_events_tokens() {
+    use rakazo_api_health::approval_rules::routes_configured;
+
+    let neither = Config::from_values(&valid()).unwrap();
+    let mut auth = valid();
+    auth.insert(
+        AUTH_SIDECAR_TOKEN_ENV.to_string(),
+        SIDECAR_TOKEN.to_string(),
+    );
+    let only_auth = Config::from_values(&auth).unwrap();
+    let mut security = valid();
+    security.insert(
+        SECURITY_EVENTS_TOKEN_ENV.to_string(),
+        "synthetic-security-events-token-0123456789".to_string(),
+    );
+    let only_security = Config::from_values(&security).unwrap();
+    let mut both = auth.clone();
+    both.insert(
+        SECURITY_EVENTS_TOKEN_ENV.to_string(),
+        "synthetic-security-events-token-0123456789".to_string(),
+    );
+    let both = Config::from_values(&both).unwrap();
+
+    assert!(!routes_configured(&neither));
+    assert!(!routes_configured(&only_auth));
+    assert!(!routes_configured(&only_security));
     assert!(routes_configured(&both));
 }
 

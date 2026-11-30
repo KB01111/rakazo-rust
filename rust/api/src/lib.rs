@@ -27,6 +27,7 @@ pub mod presets;
 pub mod rls;
 pub mod roster;
 pub mod rpc;
+pub mod security_events;
 
 pub use approval_rules::{
     ApprovalRule, ApprovalRuleStore, ApprovalRulesState, RemoveRuleRequest, RuleError,
@@ -52,6 +53,9 @@ pub use degraded::{DEGRADED_CHECK_TIMEOUT, Degraded};
 pub use health::HealthState;
 pub use presets::PresetsState;
 pub use roster::RosterSignal;
+pub use security_events::{
+    SecurityEvent, SecurityEventLog, SecurityEventsClient, request_ip, request_user_agent,
+};
 
 /// The authenticated route states a deployment enabled. A route family mounts only when its state
 /// is present, so a self-host without a token leaves all of them off.
